@@ -1,33 +1,17 @@
-# Dependencies
 node_modules/
-packages/*/node_modules/
-apps/*/node_modules/
-
-# Build outputs
 dist/
-build/
-
-# Vite
-.vite/
-.vite-cache/
-
-# IDE
-.vscode/
-.idea/
-*.swp
-*.swo
-
-# OS
+dist-ssr/
+coverage/
+*.local
 .DS_Store
-Thumbs.db
-
-# Logs
-*.log
-npm-debug.log*
-yarn-debug.log*
-pnpm-debug.log*
-
-# Environment
 .env
-.env.local
-.env.*.local
+.env.*
+!.env.example
+*.tsbuildinfo
+.vercel
+playwright-report/
+test-results/
+src/styles/tokens.generated.css
+
+# local API database
+apps/api/data/

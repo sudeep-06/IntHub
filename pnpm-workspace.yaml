@@ -1,0 +1,7 @@
+packages:
+  - "apps/*"
+  - "packages/*"
+
+# Install scripts are off by default. esbuild needs its binary step; nothing else does.
+onlyBuiltDependencies:
+  - esbuild

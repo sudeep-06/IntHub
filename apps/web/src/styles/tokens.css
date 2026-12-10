@@ -1,0 +1,51 @@
+/*
+ * IntHub design tokens — the single source of colour, radius and shadow values.
+ * Components must not contain raw hex values. Values come from the supplied design
+ * system (docs/ROUTES_AND_COMPONENTS.md §4). Do not edit without updating the
+ * contrast test in tests/unit/tokens.test.ts.
+ */
+:root {
+  --canvas: #f8fafc;
+  --card: #ffffff;
+  --line: #e2e8f0;
+  /* Warm panel behind the welcome screen's proof column (reference image 9). */
+  --warm-panel: #fbf7f2;
+
+  /* Measured with WCAG relative luminance in tests/unit/tokens.test.ts:
+     - white on #ff6b5b is 2.80:1. The source document's 3.42:1 did not reproduce.
+     - #f25a45 on white is 3.32:1: underlines, icons, rings, slider range.
+     - white on #d0432c is 4.65:1: filled buttons with white labels.
+     - #b83722 is the pressed state of a filled button. */
+  --primary: #f25a45;
+  --primary-hover: #b83722;
+  --primary-subtle: #fff1f0;
+  --primary-strong: #d0432c;
+
+  --ink: #0f172a;
+  --body-text: #475569;
+  --faint-text: #94a3b8;
+
+  --match-bg: #e0f2fe;
+  --match-fg: #0369a1;
+  --verified-bg: #dcfce7;
+  --verified-fg: #15803d;
+  --warning-bg: #fef3c7;
+  --warning-fg: #b45309;
+  --danger-bg: #fef2f2;
+  --danger-fg: #b91c1c;
+
+  --focus-ring: #0369a1;
+
+  /* Solid values, not alpha modifiers: Tailwind v3 cannot apply an opacity
+     modifier to a colour defined as a bare custom property. */
+  --skeleton: #e8edf3;
+  --overlay: rgb(15 23 42 / 0.2);
+
+  --radius-sm: 4px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-xl: 16px;
+
+  --shadow-hover: 0 1px 3px rgba(0, 0, 0, 0.05), 0 1px 2px rgba(0, 0, 0, 0.03);
+  --shadow-elevated: 0 10px 15px -3px rgba(0, 0, 0, 0.08), 0 4px 6px -2px rgba(0, 0, 0, 0.04);
+}
