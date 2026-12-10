@@ -1,0 +1,862 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src https://remotive.com https://www.arbeitnow.com; img-src data:; base-uri 'none'; form-action 'none'">
+<title>IntHub – Internship Finder</title>
+<style>
+  :root{
+    --surface-canvas: #F8FAFC;
+    --surface-elevated: #FFFFFF;
+    --border-subtle: #E2E8F0;
+    --text-primary: #0F172A;
+    --text-secondary: #475569;
+    --text-muted: #64748B;
+    --brand-primary: #FF6B5B;
+    --badge-verified-bg: #DCFCE7;
+    --badge-verified-fg: #15803D;
+    --ai-fit-bg: #E0F2FE;
+    --ai-fit-fg: #0369A1;
+    --alert-audit-bg: #FEF3C7;
+    --alert-audit-fg: #B45309;
+  }
+  @media(prefers-color-scheme:dark){
+    :root{
+      --surface-canvas: #0F172A;
+      --surface-elevated: #1E293B;
+      --border-subtle: #334155;
+      --text-primary: #F1F5F9;
+      --text-secondary: #94A3B8;
+      --text-muted: #64748B;
+      --brand-primary: #F87171;
+      --badge-verified-bg: #14532D;
+      --badge-verified-fg: #67E88D;
+      --ai-fit-bg: #075983;
+      --ai-fit-fg: #A5F3FC;
+      --alert-audit-bg: #92400E;
+      --alert-audit-fg: #FBBF24;
+    }
+  }
+  *{box-sizing:border-box}body{margin:0;font:15px/1.5 system-ui,sans-serif;background: var(--surface-canvas);color: var(--text-primary)}
+  body.auth-screen{background: var(--surface-canvas);overflow-x:hidden}
+  body.auth-screen::before{
+    content:'';position:fixed;inset:0;
+    background:
+      radial-gradient(ellipse 80% 50% at 20% 20%, rgba(79,70,229,0.15) 0%, transparent 50%),
+      radial-gradient(ellipse 60% 40% at 80% 80%, rgba(236,72,155,0.15) 0%, transparent 50%);
+    pointer-events:none;z-index:0;
+  }
+  .auth-screen .auth-card{
+    background: var(--surface-elevated);
+    border: 1px solid var(--border-subtle);
+    border-radius: 12px;
+    padding: 32px 24px;
+    width: 100%;
+    max-width: 420px;
+    position: relative;
+    z-index: 10;
+    animation: fadeInUp .5s ease-out;
+  }
+  @media(prefers-color-scheme:dark){
+    .auth-screen .auth-card{background: var(--surface-canvas);border-color: var(--border-subtle);}
+  }
+  .auth-screen::after{
+    content:'';position:fixed;inset:0;z-index:1;
+    background:
+      linear-gradient(135deg,transparent 40%,rgba(15,17,23,0.8) 50%,transparent 60%);
+    pointer-events:none;
+  }
+  .auth-tabs{
+    display:flex;gap:8px;margin-bottom:20px;padding-bottom:12px;border-bottom:1px solid var(--border-subtle);
+  }
+  .auth-tabs button{
+    flex:1;background:none;border:none;color: var(--text-secondary);padding:8px 0;font-size:14px;font-weight:600;cursor:pointer;
+    position:relative;
+  }
+  .auth-tabs button.on::after{
+    content:'';position:absolute;bottom:-1px;left:0;width:100%;height:2px;background: var(--brand-primary);
+  }
+  .auth-tab.active{color: var(--brand-primary);}
+  .auth-tab.active::after{bottom:-1px;background: var(--brand-primary);}
+  .auth-box{
+    padding:20px 0;
+  }
+  .auth-form{display:none;}
+  .auth-form.active{display:block;}
+  .auth-form.hidden{display:none!important;}
+  .form-group{margin-bottom:16px;}
+  .form-group label{display:block;margin-bottom:8px;font-size:12px;text-transform:uppercase;letter-spacing:.5px;color: var(--text-secondary);}
+  .form-group input{width:100%;padding:10px 14px;background: var(--surface-canvas);border:1px solid var(--border-subtle);border-radius:10px;font:inherit;color: var(--text-primary);transition:border-color .2s,box-shadow .2s;}
+  .form-group input:focus{outline:none;border-color: var(--brand-primary);box-shadow:0 0 0 3px rgba(255,107,91,0.1);}
+  .form-group input::placeholder{color: var(--text-muted);}
+  .btn-primary{width:100%;padding:12px 20px;background: var(--brand-primary);color:#fff;border:none;border-radius:10px;font:inherit;font-weight:600;cursor:pointer;transition:transform .1s,box-shadow .2s;margin-top:8px;}
+  .btn-primary:hover{transform:translateY(-2px);box-shadow:0 4px 12px rgba(255,107,91,0.3);}
+  .btn-primary:active{transform:translateY(0);}
+  .auth-link{text-align:center;margin-top:12px;font-size:13px;color: var(--text-secondary);}
+  .auth-link a{color: var(--brand-primary);text-decoration:none;font-weight:500;transition:color .2s;}
+  .auth-link a:hover{color: #f87171;}
+  .error-message{
+    background: var(--alert-audit-bg);
+    color: var(--alert-audit-fg);
+    padding: 10px 14px;
+    border-radius: 10px;
+    margin-bottom: 16px;
+    display: none;
+    font-size: 12px;
+  }
+  .error-message.show{display:block;animation:shake .4s ease;}
+  @keyframes shake{
+    0%,100%{transform:translateX(0);}
+    20%{transform:translateX(-5px);}
+    40%{transform:translateX(5px);}
+    60%{transform:translateX(-5px);}
+    80%{transform:translateX(5px);}
+  }
+  /* App shell (visible after auth) */
+  .app-header{
+    background: var(--surface-elevated);
+    border-bottom: 1px solid var(--border-subtle);
+    padding: 14px 24px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    position: sticky;
+    top: 0;
+    z-index: 100;
+  }
+  @media(prefers-color-scheme:dark){
+    .app-header{background: var(--surface-canvas);border-color: var(--border-subtle);}
+  }
+  .header-left h1{font-size: 20px;font-weight: 700;margin: 0;color: var(--text-primary);}
+  .header-right{display: flex;gap: 12px;align-items: center;}
+  .header-right .mut{
+    font-size: 13px;color: var(--text-secondary);
+  }
+  .tabs{
+    display: flex;
+    gap: 6px;
+    padding: 10px 24px;
+    background: var(--surface-elevated);
+    border-bottom: 1px solid var(--border-subtle);
+    overflow-x: auto;
+    margin: 0 -24px 16px;
+  }
+  @media(prefers-color-scheme:dark){
+    .tabs{background: var(--surface-canvas);border-color: var(--border-subtle);}
+  }
+  .tab-btn{
+    border: none;
+    background: none;
+    color: var(--text-secondary);
+    padding: 8px 16px;
+    border-radius: 8px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: all .2s ease;
+    white-space: nowrap;
+  }
+  .tab-active{
+    background: var(--brand-primary);
+    color: #fff;
+  }
+  .tab-btn:hover:not(.tab-active){
+    color: var(--brand-primary);
+    background: rgba(255,107,91,0.1);
+  }
+  .section{max-width:860px;margin:0 auto;padding:0 24px;}
+  .job-card{
+    background: var(--surface-elevated);
+    border: 1px solid var(--border-subtle);
+    border-radius: 12px;
+    padding: 20px;
+    margin-bottom: 16px;
+    transition: box-shadow 0.2s ease;
+  }
+  .job-card:hover{
+    box-shadow: 0 4px 6px -1px rgba(0,0,0,0.05), 0 2px 4px -2px rgba(0,0,0,0.05);
+  }
+  @media(prefers-color-scheme:dark){
+    .job-card{background: var(--surface-canvas);border-color: var(--border-subtle);}
+  }
+  .job-header{display: flex;justify-content: space-between;align-items: baseline;margin-bottom: 12px;}
+  .job-title{font-size: 18px;font-weight: 700;margin: 0;line-height: 1.25;color: var(--text-primary);}
+  .job-type{font-size: 12px;color: var(--text-secondary);text-transform: uppercase;letter-spacing: .5px;margin-bottom: 8px;}
+  .job-meta{
+    display: flex;
+    gap: 16px;
+    font-size: 14px;
+    color: var(--text-secondary);
+    margin: 12px 0;
+  }
+  .job-tag{
+    display: inline-block;
+    background: var(--surface-canvas);
+    border: 1px solid var(--border-subtle);
+    border-radius: 99px;
+    padding: 1px 8px;
+    font-size: 11px;
+    font-weight: 600;
+    text-transform: uppercase;
+    margin: 2px 4px 2px 0;
+    color: var(--text-primary);
+  }
+  .tag-new{
+    background: var(--alert-audit-bg);
+    border-color: var(--alert-audit-fg);
+    color: var(--alert-audit-fg);
+  }
+  .tag-remote{
+    background: var(--ai-fit-bg);
+    border-color: var(--ai-fit-fg);
+    color: var(--ai-fit-fg);
+  }
+  .tag-source{
+    background: var(--surface-canvas);
+    border-color: var(--border-subtle);
+    color: var(--text-secondary);
+  }
+  .job-action-buttons{display: flex;gap: 8px;margin-top: 12px;}
+  .job-btn{
+    flex: 1;
+    padding: 8px 12px;
+    background: none;
+    border: 1px solid var(--border-subtle);
+    border-radius: 8px;
+    font: inherit;
+    color: var(--text-secondary);
+    cursor: pointer;
+    transition: all .2s ease;
+  }
+  .job-btn.save-btn{
+    background: rgba(255,107,91,0.1);
+    color: var(--brand-primary);
+    border-color: var(--brand-primary);
+  }
+  .job-btn.save-btn:hover{
+    background: var(--brand-primary);
+    color: #fff;
+  }
+  .job-btn.track-btn{
+    background: rgba(255,107,91,0.1);
+    color: var(--brand-primary);
+    border-color: var(--brand-primary);
+  }
+  .job-btn.track-btn:hover{
+    background: var(--brand-primary);
+    color: #fff;
+  }
+  .job-btn.delete-btn{
+    background: var(--alert-audit-bg);
+    color: var(--alert-audit-fg);
+    border-color: var(--alert-audit-fg);
+  }
+  .job-btn.delete-btn:hover{
+    background: var(--alert-audit-fg);
+    color: #fff;
+  }
+  .job-type{font-size: 13px;color: var(--text-secondary);margin-top: 8px;}
+  .job-description{
+    color: var(--text-muted);
+    font-size: 13px;
+    line-height: 1.5;
+    margin: 12px 0;
+    display: -webkit-box;
+    -webkit-line-clamp: 3;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+  .job-link{
+    color: var(--brand-primary);
+    text-decoration: none;
+    font-weight: 600;
+    margin-top: 8px;
+    display: inline-block;
+  }
+  .no-jobs{
+    text-align: center;
+    padding: 40px 20px;
+    color: var(--text-muted);
+  }
+  .profile-card{
+    background: var(--surface-elevated);
+    border: 1px solid var(--border-subtle);
+    border-radius: 12px;
+    padding: 24px;
+  }
+  @media(prefers-color-scheme:dark){
+    .profile-card{background: var(--surface-canvas);border-color: var(--border-subtle);}
+  }
+  .profile-input{
+    width: 100%;
+    padding: 10px 14px;
+    background: var(--surface-canvas);
+    border: 1px solid var(--border-subtle);
+    border-radius: 10px;
+    font: inherit;
+    color: var(--text-primary);
+    margin-bottom: 12px;
+    transition: border-color .2s;
+  }
+  .profile-input:focus{outline:none;border-color: var(--brand-primary);}
+  .profile-textarea{
+    width: 100%;
+    min-height: 80px;
+    padding: 10px 14px;
+    background: var(--surface-canvas);
+    border: 1px solid var(--border-subtle);
+    border-radius: 10px;
+    font: inherit;
+    color: var(--text-primary);
+    resize: vertical;
+    margin-bottom: 12px;
+    transition: border-color .2s;
+  }
+  .profile-textarea:focus{outline:none;border-color: var(--brand-primary);}
+  @media(prefers-color-scheme:dark){
+    .profile-card{background: var(--surface-canvas);border-color: var(--border-subtle);}
+  }
+  /* Motion graphics */
+  #particle-container{
+    position:fixed;top:0;left:0;width:100%;height:100%;pointer-events:none;z-index:1;
+  }
+  .particle{
+    position:absolute;width:3px;height:3px;border-radius:50%;background:#4f46e5;
+    animation:float 6s ease-in-out infinite;
+  }
+  @keyframes float{
+    0%,100%{transform:translateY(0) translateX(0);}
+    50%{transform:translateY(-20px) translateX(10px);}
+  }
+  @keyframes pulse{0%,100%{opacity:1;}50%{opacity:0.6;}}
+  @keyframes fadeInUp{
+    from{opacity:0;transform:translateY(20px);}
+    to{opacity:1;transform:translateY(0);}
+  }
+</style>
+</head>
+<body>
+
+  <!-- Auth screen (shown before login) -->
+  <div class="auth-screen" id="auth-screen">
+    <div class="auth-card">
+      <div class="auth-tabs">
+        <button class="auth-tab active" data-tab="login">Login</button>
+        <button class="auth-tab" data-tab="register">Register</button>
+      </div>
+      <div class="auth-box" id="auth-box-login">
+        <!-- Login form -->
+        <form id="login-form">
+          <h2>Welcome Back</h2>
+          <div class="form-group">
+            <input type="text" id="login-username" placeholder="Username" required>
+          </div>
+          <div class="form-group">
+            <input type="password" id="login-password" placeholder="Password" required>
+          </div>
+          <button type="submit" class="btn btn-primary btn-block">Login</button>
+          <p class="auth-link"><a href="#" id="show-register">Create account</a></p>
+          <div class="error-message" id="login-error"></div>
+        </form>
+      </div>
+      <div class="auth-box hidden" id="auth-box-register">
+        <!-- Register form -->
+        <form id="register-form">
+          <h2>Create Account</h2>
+          <div class="form-group">
+            <input type="text" id="reg-username" placeholder="Username" required>
+          </div>
+          <div class="form-group">
+            <input type="email" id="reg-email" placeholder="Email" required>
+          </div>
+          <div class="form-group">
+            <input type="password" id="reg-password" placeholder="Password" required>
+          </div>
+          <button type="submit" class="btn btn-primary btn-block">Register</button>
+          <p class="auth-link"><a href="#" id="show-login">Already have account?</a></p>
+          <div class="error-message" id="register-error"></div>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- Motion particles container -->
+  <div id="particle-container"></div>
+
+  <!-- App shell (hidden until auth) -->
+  <div class="app-shell" id="app-shell" style="display: none;">
+    <header class="app-header">
+      <div class="header-left">
+        <h1>IntHub</h1>
+        <span class="mut">· internship &amp; job finder</span>
+      </div>
+      <div class="header-right">
+        <span style="font-size: 13px; color: var(--text-secondary);">Welcome, <span id="welcome-user"></span>!</span>
+        <button class="btn btn-primary pulse-btn" onclick="handleLogout()">Logout</button>
+      </div>
+    </header>
+
+    <main class="app-main">
+      <div class="tabs">
+        <button class="tab-active" data-tab="jobs">Jobs</button>
+        <button class="tab-btn" data-tab="saved">Saved</button>
+        <button class="tab-btn" data-tab="apps">Applications</button>
+        <button class="tab-btn" data-tab="profile">Profile</button>
+      </div>
+
+      <section class="section" id="jobs-section">
+        <!-- Jobs content loaded via API -->
+      </section>
+
+      <section class="section saved-section" id="saved-section" style="display: none;">
+        <!-- Saved jobs -->
+        <p class="mut" style="text-align: center; padding: 40px 20px;">Nothing saved yet. Save jobs from the Jobs tab.</p>
+      </section>
+
+      <section class="section apps-section" id="apps-section" style="display: none;">
+        <!-- Applications -->
+      </section>
+
+      <section class="section profile-section" id="profile-section" style="display: none;">
+        <!-- Profile -->
+      </section>
+    </main>
+  </div>
+
+  <script>
+    /* ---------- tiny helpers (everything is built with textContent => no XSS) ---------- */
+    const $ = (s) => document.querySelector(s);
+    function h(tag, attrs, ...kids) {
+      const e = document.createElement(tag);
+      for (const [k, v] of Object.entries(attrs || {})) {
+        if (k === "class") e.className = v;
+        else if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
+        else if (v !== undefined && v !== null) e.setAttribute(k, v);
+      }
+      for (const c of kids.flat(Infinity)) if (c != null) e.append(c.nodeType ? c : document.createTextNode(String(c)));
+      return e;
+    }
+    const safeUrl = (u) => { try { const x = new URL(u); return /^https?:$/.test(x.protocol) ? x.href : null; } catch { return null; } };
+    const strip = (html) => { const d = new DOMParser().parseFromString(String(html || ""), "text/html"); return (d.body.textContent || "").replace(/\s+/g, " ").trim(); };
+    const load = (k, d) => { try { const v = localStorage.getItem("inthub_" + k); return v ? JSON.parse(v) : d; } catch { return d; } };
+    const save = (k, v) => { try { localStorage.setItem("inthub_" + k, JSON.stringify(v)); } catch {} };
+
+    /* ---------- auth state ---------- */
+    function checkAuth() {
+      const token = localStorage.getItem('inthub_token');
+      const user = localStorage.getItem('inthub_user');
+      if (token && user) {
+        showDashboard(JSON.parse(user));
+        return JSON.parse(user);
+      }
+      return null;
+    }
+
+    function showLoginScreen() {
+      $('#auth-screen').style.display = 'block';
+      $('#app-shell').style.display = 'none';
+      initMotionEffects(); // ensure motion works on auth screen too
+      document.getElementById('login-username').focus();
+    }
+
+    function showDashboard(user) {
+      $('#auth-screen').style.display = 'none';
+      $('#app-shell').style.display = 'block';
+      $('#welcome-user').textContent = user.username || user.name || 'User';
+    }
+
+    /* ---------- motion graphics ---------- */
+    // Initialize motion effects
+    function initMotionEffects() {
+      addFloatAnimation();
+      addPulseEffect();
+      initStaggeredEntrance();
+      addDarkModeVars();
+
+      // Initialize particles
+      const container = $('#particle-container');
+      if (container && !container.datasetInitialized) {
+        container.datasetInitialized = true;
+        const count = 20;
+        for (let i = 0; i < count; i++) {
+          const p = document.createElement('div');
+          p.className = 'particle';
+          p.style.cssText = `
+            left: ${Math.random() * 100}%;
+            top: ${Math.random() * 100}%;
+            width: ${2 + Math.random() * 4}px;
+            height: ${2 + Math.random() * 4}px;
+            background: ${Math.random() > 0.5 ? '#4f46e5' : '#ec4899'};
+            animation: float ${6 + Math.random() * 4}s ease-in-out infinite;
+          `;
+          container.appendChild(p);
+        }
+      }
+    }
+
+    function addFloatAnimation() {
+      if (document.getElementById('float-anim')) return;
+      const style = document.createElement('style');
+      style.id = 'float-anim';
+      style.textContent = `
+        @keyframes float {
+          0%, 100% { transform: translateY(0) translateX(0); }
+          50% { transform: translateY(-20px) translateX(10px); }
+        }
+        @keyframes pulse {
+          0%, 100% { opacity: 1; }
+          50% { opacity: 0.6; }
+        }
+        @keyframes fadeInUp {
+          from { opacity: 0; transform: translateY(20px); }
+          to { opacity: 1; transform: translateY(0); }
+        }
+      `;
+      document.head.appendChild(style);
+    }
+
+    function addPulseEffect() {
+      const style = document.createElement('style');
+      style.textContent = `
+        .pulse-btn { animation: pulse 2s ease-in-out infinite; }
+        .job:hover { transform: translateY(-4px); box-shadow: 0 8px 24px rgba(0,0,0,0.15); }
+        .tag:hover { transform: translateY(-2px); box-shadow: 0 4px 12px rgba(0,0,0,0.15); }
+      `;
+      document.head.appendChild(style);
+    }
+
+    function initStaggeredEntrance() {
+      const observer = new IntersectionObserver((entries) => {
+        entries.forEach((entry, index) => {
+          if (entry.isIntersecting) {
+            setTimeout(() => {
+              entry.target.style.opacity = '1';
+              entry.target.style.transform = 'translateY(0)';
+            }, index * 100);
+          }
+        });
+      }, { threshold: 0.1 });
+
+      document.querySelectorAll('.job, .card, .tag').forEach((el, i) => {
+        el.style.opacity = '0';
+        el.style.transform = 'translateY(20px)';
+        el.style.transition = 'opacity 0.4s ease, transform 0.4s ease';
+        observer.observe(el);
+      });
+    }
+
+    function addDarkModeVars() {
+      const html = document.documentElement;
+      const prefersDark = window.matchMedia('(prefers-color-scheme: dark)');
+
+      html.style.transition = 'color-scheme 0.3s ease, background-color 0.3s ease';
+
+      prefersDark.addEventListener('change', (e) => {
+        if (e.matches) {
+          html.setAttribute('data-theme', 'dark');
+        } else {
+          html.removeAttribute('data-theme');
+        }
+      });
+    }
+
+    /* ---------- API helpers ---------- */
+    async function apiFetch(endpoint, options = {}) {
+      const url = `/api${endpoint}`;
+      const defaults = { headers: { 'Content-Type': 'application/json' } };
+      const config = { ...defaults, ...options };
+      const res = await fetch(url, config);
+      return await res.json();
+    }
+
+    /* ---------- job scoring (using profile skills) ---------- */
+    let profile = load("profile", { name: "", skills: [], resume: "" });
+
+    function score(j) {
+      const sk = profile.skills; if (!sk.length) return null;
+      const hay = (j.title + " " + j.tags.join(" ") + " " + j.text).toLowerCase();
+      const hit = sk.filter((s) => hay.includes(s.toLowerCase()));
+      return { pct: Math.round((hit.length / sk.length) * 100), hit };
+    }
+
+    /* ---------- views ---------- */
+    const ICON = {
+      brief: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M9 7V5a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2M3 13h18"/></svg>',
+      pin: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 21s-7-6.2-7-11a7 7 0 0 1 14 0c0 4.8-7 11-7 11z"/><circle cx="12" cy="10" r="2.5"/></svg>',
+      chev: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg>',
+    };
+    const icon = (k) => document.importNode(new DOMParser().parseFromString(ICON[k], "image/svg+xml").documentElement, true);
+    const fmtType = (t) => String(t || "").replace(/[_-]+/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+
+    function jobCard(j, extra) {
+      const sc = score(j), link = safeUrl(j.url);
+      const isNew = j.date && Date.now() - j.date < 7 * 864e5;
+      const detail = (sc && sc.hit.length ? "Matches your skills: " + sc.hit.join(", ") + ". " : "") +
+        j.text.slice(0, 500) + (j.text.length > 500 ? "…" : "");
+      const desc = h("p", { class: "jdesc", hidden: "" }, detail);
+      const chev = h("button", { class: "chev", "aria-label": "Show details", onclick: () => { desc.hidden = !desc.hidden; chev.classList.toggle("open"); } }, icon("chev"));
+      return h("div", { class: "job" },
+        h("h3", {}, j.title),
+        j.salary ? h("div", { class: "sub" }, h("b", {}, j.salary)) : null,
+        h("div", { class: "line" }, icon("brief"), h("span", {}, j.company || "Company not listed"), chev),
+        h("div", { class: "line" }, icon("pin"), h("span", {}, j.location || "Location not listed")),
+        h("div", { class: "chips" },
+          isNew ? h("span", { class: "chip new" }, "New Job") : null,
+          j.remote ? h("span", { class: "chip" }, "Remote") : null,
+          h("span", { class: "chip" }, j.source),
+          sc ? h("span", { class: "chip m" }, sc.pct + "% match") : null),
+        h("div", { class: "typ" }, fmtType(j.type) || "Type not listed"),
+        desc,
+        h("div", { class: "act" }, extra,
+          link ? h("a", { class: "apply", href: link, target: "_blank", rel: "noopener noreferrer" }, "Apply Now") : null));
+    }
+
+    function viewJobs() {
+      const q = h("input", { class: "grow", placeholder: "Search e.g. python, design, data…", value: viewJobs.q || "" });
+      const rem = h("select", {}, h("option", { value: "" }, "All"), h("option", { value: "1" }, "Remote only"));
+      rem.value = viewJobs.rem || "";
+      const go = () => { viewJobs.q = q.value.trim(); viewJobs.rem = rem.value; loadJobs(); };
+      q.addEventListener("keydown", (e) => e.key === "Enter" && go());
+      loadJobs();
+      return [
+        h("div", { class: "card row" }, q, rem, h("button", { class: "b", onclick: go }, "Search")),
+        loading ? h("p", { class: "mut" }, "Loading jobs…") : null,
+        error ? h("p", { style: "color:#dc2626" }, error) : null,
+        !loading && !error && !jobs.length ? h("p", { class: "mut" }, "Press Search to load opportunities.") : null,
+      ];
+    }
+
+    let jobs = [], tab = "jobs", loading = false, error = "";
+
+    async function loadJobs() {
+      const section = $('#jobs-section');
+      if (!section) return;
+      section.innerHTML = '<div class="mut text-center py-8">Loading jobs…</div>';
+
+      try {
+        const res = await fetch('/api/jobs/search?query=' + encodeURIComponent((document.getElementById('job-search') || {}).value || ''));
+        const data = await res.json();
+
+        if (data.error) {
+          section.innerHTML = `<div class="error" style="color: #dc2626;">${data.error}</div>`;
+          return;
+        }
+
+        renderJobs(section, data.jobs || []);
+      } catch (err) {
+        section.innerHTML = '<div class="error" style="color: #dc2626;">Could not load jobs. Check your internet connection.</div>';
+      }
+    }
+
+    function renderJobs(section, jobs) {
+      if (!jobs.length) {
+        section.innerHTML = '<div class="no-jobs">Press Search to load opportunities</div>';
+        return;
+      }
+
+      section.innerHTML = jobs.map((j, i) => `
+        <article class="job-card" style="animation: fadeInUp 0.4s ease ${i * 0.1}s forwards;">
+          <div class="job-header">
+            <h3 class="job-title">${j.title}</h3>
+            <span class="job-type">${fmtType(j.type)}</span>
+          </div>
+
+          <div class="job-meta">
+            <span><svg width="16" height="16" viewBox="0 0 24 24" style="stroke: var(--text-secondary); fill: none;"><path d="M21 10c0 7-9 13-9 13S3 10 3 3a9 9 0 0 1 18 0z"/></svg> ${j.company || 'Company'}</span>
+            <span><svg width="16" height="16" viewBox="0 0 24 24" style="stroke: var(--text-secondary); fill: none;"><path d="M5 3v4h14V3H5zm0 4v4h12V7H5zm0 4v4h10V11H5z"/></svg> ${j.location || 'Location'}</span>
+            ${j.remote ? '<span><svg width="16" height="16" viewBox="0 0 24 24" style="stroke: var(--ok); fill: none;"><path d="M13 10V3L4 14h7v7l7-7z"/></svg> Remote</span>' : ''}
+            ${j.source ? '<span><svg width="16" height="16" viewBox="0 0 24 24" style="stroke: var(--text-secondary); fill: none;"><path d="M12 6v6l4 2v10c0 4-1.5 7-4 7C7 17 3 14 3 11V7l4-2V6z"/></svg> ${j.source}</span>' : ''}
+          </div>
+
+          <p class="job-description">${j.text.slice(0, 300)}${j.text.length > 300 ? '…' : ''}</p>
+
+          <div class="job-action-buttons">
+            <button class="job-btn save-btn" onclick="saveJob(${j.id})">
+              ${isJobSaved(j.id) ? '★ Saved' : '☆ Save'}
+            </button>
+            <button class="job-btn track-btn" onclick="trackApplication(${j.id})">
+              ${isJobApplied(j.id) ? 'Tracked ✓' : 'Track application'}
+            </button>
+          </div>
+
+          <a class="job-link" href="${j.url || '#'}" target="_blank" rel="noopener noreferrer">
+            Apply Now →
+          </a>
+        </article>
+      `).join('');
+    }
+
+    function fmtType(t) {
+      return String(t || "").replace(/[_-]+/g, " ").replace(/\b\w/g, c => c.toUpperCase());
+    }
+
+    function isJobSaved(jobId) {
+      const saved = JSON.parse(localStorage.getItem('inthub_saved') || '[]');
+      return saved.includes(String(jobId));
+    }
+
+    function saveJob(jobId) {
+      let saved = JSON.parse(localStorage.getItem('inthub_saved') || '[]');
+
+      if (isJobSaved(jobId)) {
+        saved = saved.filter(id => id !== String(jobId));
+      } else {
+        saved.push(String(jobId));
+      }
+
+      localStorage.setItem('inthub_saved', JSON.stringify(saved));
+      loadJobs(); // Refresh
+    }
+
+    function isJobApplied(jobId) {
+      const apps = JSON.parse(localStorage.getItem('inthub_apps') || '[]');
+      return apps.includes(String(jobId));
+    }
+
+    function trackApplication(jobId) {
+      let apps = JSON.parse(localStorage.getItem('inthub_apps') || '[]');
+
+      if (isJobApplied(jobId)) {
+        apps = apps.filter(id => id !== String(jobId));
+      } else {
+        apps.push(String(jobId));
+      }
+
+      localStorage.setItem('inthub_apps', JSON.stringify(apps));
+      loadJobs(); // Refresh
+    }
+
+    async function loadProfile() {
+      const section = $('#profile-section');
+      if (!section) return;
+
+      const user = JSON.parse(localStorage.getItem('inthub_user') || '{}');
+
+      section.innerHTML = `
+        <div class="profile-card">
+          <h3>Your Profile</h3>
+
+          <div class="form-group">
+            <label>Name</label>
+            <input type="text" class="profile-input" id="profile-name"
+                   value="${user.name || ''}" placeholder="Your name">
+          </div>
+
+          <div class="form-group">
+            <label>Skills (comma separated)</label>
+            <textarea class="profile-textarea" id="profile-skills"
+                      placeholder="Skills, comma separated: python, sql, react">${user.skills || ''}</textarea>
+          </div>
+
+          <div class="form-group">
+            <label>Resume URL</label>
+            <input type="url" class="profile-input" id="profile-resume"
+                   value="${user.resume || ''}" placeholder="https://link-to-your-resume">
+          </div>
+
+          <button class="btn btn-primary" onclick="saveProfile()">
+            Save Profile
+          </button>
+        </div>
+      `;
+    }
+
+    function saveProfile() {
+      const name = $('#profile-name').value.trim();
+      const skills = $('#profile-skills').value.trim();
+      const resume = $('#profile-resume').value.trim();
+      const user = JSON.parse(localStorage.getItem('inthub_user') || '{}');
+
+      if (!name) {
+        showError($('#profile-error'), 'Name is required');
+        return;
+      }
+
+      user.name = name;
+      user.skills = skills.split(',').map(s => s.trim()).filter(Boolean).slice(0, 50);
+      user.resume = resume || '';
+
+      localStorage.setItem('inthub_user', JSON.stringify(user));
+      loadProfile();
+
+      // Refresh jobs with new skills
+      loadJobs();
+    }
+
+    function handleLogout() {
+      localStorage.removeItem('inthub_token');
+      localStorage.removeItem('inthub_user');
+      showLoginScreen();
+    }
+
+    function showError(element, message) {
+      element.textContent = message;
+      element.classList.add('show');
+      setTimeout(() => element.classList.remove('show'), 5000);
+    }
+
+    /* ---------- shell ---------- */
+    const TABS = { jobs: ["Jobs", viewJobs], saved: ["Saved", viewSaved], apps: ["Applications", viewApps], profile: ["Profile", viewProfile] };
+    function render() {
+      $("#nav").replaceChildren(...Object.entries(TABS).map(([k, [label]]) =>
+        h("button", { class: k === tab ? "on" : "", onclick: () => { tab = k; render(); } }, label)));
+      $("#main").replaceChildren(...[TABS[tab][1]()].flat(Infinity).filter(Boolean));
+    }
+
+    /* ---------- viewSaved ---------- */
+    const viewSaved = () => {
+      const l = Object.values(saved);
+      return l.length ? l.map((j) => jobCard(j, h("button", { class: "g", onclick: () => { delete saved[j.id]; save("saved", saved); render(); } }, "Remove"))
+        : [h("p", { class: "mut" }, "Nothing saved yet. Save jobs from the Jobs tab.")];
+    };
+
+    /* ---------- viewApps ---------- */
+    const viewApps = () => {
+      const l = Object.entries(apps);
+      const counts = STATUSES.map((s) => h("span", { class: "tag" }, s + ": " + l.filter(([, a]) => a.status === s).length));
+      return [h("div", {}, counts),
+        ...(l.length ? l.map(([id, a]) => {
+          const sel = h("select", { onchange: () => { a.status = sel.value; save("apps", apps); render(); } },
+            STATUSES.map((s) => h("option", { value: s }, s)));
+          sel.value = a.status;
+          return jobCard(a.job, [sel, h("button", { class: "g", onclick: () => { delete apps[id]; save("apps", apps); render(); } }, "Delete")]);
+        }) : [h("p", { class: "mut" }, "No applications tracked yet.")])];
+    };
+
+    /* ---------- viewProfile ---------- */
+    const viewProfile = () => {
+      const name = h("input", { class: "grow", value: profile.name, placeholder: "Your name" });
+      const skills = h("textarea", { rows: 3, placeholder: "Skills, comma separated: python, sql, react" }, profile.skills.join(", "));
+      const resume = h("input", { class: "grow", value: profile.resume, placeholder: "https://link-to-your-resume" });
+      const msg = h("span", { class: "mut" });
+      return [h("div", { class: "card" },
+        h("h3", {}, "Your profile"), h("p", { class: "mut" }, "Saved only in this browser. Skills are used to rank jobs by match."),
+        h("div", { class: "row" }, name), h("p", {}, skills), h("div", { class: "row" }, resume),
+        h("p", { class: "row" },
+          h("button", { class: "b", onclick: () => {
+            const r = resume.value.trim();
+            if (r && !safeUrl(r)) { msg.textContent = "Resume link must start with http:// or https://"; return; }
+            profile = { name: name.value.trim().slice(0, 100),
+              skills: [...new Set(skills.value.split(",").map((s) => s.trim()).filter(Boolean))].slice(0, 50), resume: r };
+            save("profile", profile); msg.textContent = "Saved ✓";
+          } }, "Save profile"),
+          h("button", { class: "g", onclick: () => { if (confirm("Delete all saved data from this browser?")) { ["profile", "saved", "apps"].forEach((k) => localStorage.removeItem("inthub_" + k)); location.reload(); } } }, "Clear my data"),
+          msg))];
+    };
+
+    /* ---------- on DOM load ---------- */
+    document.addEventListener('DOMContentLoaded', () => {
+      const user = checkAuth();
+      if (user) {
+        showDashboard(user);
+        loadJobs();
+        loadProfile();
+      } else {
+        showLoginScreen();
+      }
+
+      initMotionEffects();
+    });
+  </script>
+</body>
+</html>

@@ -1,0 +1,242 @@
+<!-- auth/register.html -->
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>IntHub – Register</title>
+  <style>
+    :root{
+    --surface-canvas: #F8FAFC;
+    --surface-elevated: #FFFFFF;
+    --border-subtle: #E2E8F0;
+    --text-primary: #0F172A;
+    --text-secondary: #475569;
+    --text-muted: #64748B;
+    --brand-primary: #FF6B5B;
+    --badge-verified-bg: #DCFCE7;
+    --badge-verified-fg: #15803D;
+    --ai-fit-bg: #E0F2FE;
+    --ai-fit-fg: #0369A1;
+    --alert-audit-bg: #FEF3C7;
+    --alert-audit-fg: #B45309;
+  }
+    @media(prefers-color-scheme:dark){
+    :root{
+      --surface-canvas: #0F172A;
+      --surface-elevated: #1E293B;
+      --border-subtle: #334155;
+      --text-primary: #F1F5F9;
+      --text-secondary: #94A3B8;
+      --text-muted: #64748B;
+      --brand-primary: #F87171;
+      --badge-verified-bg: #14532D;
+      --badge-verified-fg: #67E88D;
+      --ai-fit-bg: #075983;
+      --ai-fit-fg: #A5F3FC;
+      --alert-audit-bg: #92400E;
+      --alert-audit-fg: #FBBF24;
+    }
+  }
+    *{box-sizing:border-box}body{margin:0;font:15px/1.5 system-ui,sans-serif;background: var(--surface-canvas);color: var(--text-primary)}
+    .auth{max-width:960px;margin:40px auto;padding:24px}
+    .auth-card{background: var(--surface-elevated);border: 1px solid var(--border-subtle);border-radius: 12px;padding: 0;display:grid;grid-template-columns: 1fr 280px;gap:0;max-width:960px;overflow:hidden}
+    @media(prefers-color-scheme:dark){.auth-card{background: var(--surface-canvas);border-color: var(--border-subtle)}}
+    .auth-card > *{padding:32px 24px}
+    .auth h2{margin:0 0 24px;font-size:24px;font-weight:700;text-align:center}
+    .form-group{margin-bottom:16px}
+    .form-group label{display:block;margin-bottom:6px;font-size:13px;color: var(--text-secondary)}
+    .form-group input{width:100%;padding:10px 14px;background: var(--surface-canvas);border: 1px solid var(--border-subtle);border-radius: 10px;font:inherit;color: var(--text-primary)}
+    .form-group input:focus{outline:none;border-color: var(--brand-primary);box-shadow:0 0 0 3px rgba(255,107,91,0.1)}
+    .form-group input::placeholder{color: var(--text-muted)}
+    .btn{width:100%;padding:12px 20px;border:none;border-radius:10px;font:inherit;font-weight:600;cursor:pointer;transition:transform .1s,box-shadow .2s}
+    .btn-primary{background: var(--brand-primary);color:#fff}
+    .btn-primary:hover{transform:translateY(-2px);box-shadow:0 4px 12px rgba(255,107,91,0.3)}
+    .error{background:#fecaca;color:#dc2626;padding:10px 14px;border-radius:10px;margin-bottom:16px;font-size:13px;display:none}
+    .error.show{display:block}
+    .hidden{display:none!important}
+    .auth-tabs{display:flex;gap:8px;margin-bottom:20px;padding-bottom:12px;border-bottom:1px solid var(--border-subtle);padding-top:0}
+    .auth-tab{flex:1;background:none;border:none;color:var(--text-secondary);padding:8px 0;font-size:14px;font-weight:600;cursor:pointer;position:relative}
+    .auth-tab.active{color:var(--brand-primary)}
+    .auth-tab.active::after{content:'';position:absolute;bottom:-1px;left:0;width:100%;height:2px;background:var(--brand-primary)}
+    .auth-link{text-align:center;margin-top:12px;font-size:13px;color: var(--text-secondary)}
+    .auth-link a{color: var(--brand-primary);text-decoration:none;font-weight:500}
+    /* Right panel - features panel */
+    .features-panel{background: var(--surface-canvas);border-left: 1px solid var(--border-subtle);padding: 32px 24px;max-height: fit-content}
+    .features-panel h3{margin:0 0 20px;font-size:20px;font-weight:700;color: var(--text-primary)}
+    .features-panel p{margin:0 0 16px;font-size:14px;color: var(--text-secondary);line-height:1.5}
+    .feature-tag{display:inline-block;background: var(--brand-primary);color:#fff;padding:4px 8px;border-radius:6px;font-size:12px;font-weight:600;margin-right:4px;margin-bottom:4px;white-space:nowrap}
+    @media(max-width:960px){
+      .auth-card{grid-template-columns:1fr;padding:32px 24px}
+      .features-panel{display:none}
+    }
+  </style>
+</head>
+<body>
+  <div class="auth">
+    <div class="auth-card">
+      <!-- Left: Forms -->
+      <div>
+        <div class="auth-tabs">
+          <button class="auth-tab" data-tab="login">Login</button>
+          <button class="auth-tab active" data-tab="register">Register</button>
+        </div>
+        <h2>Create Account</h2>
+
+        <!-- Register form -->
+        <form id="register-form">
+          <div class="form-group">
+            <input type="text" id="reg-username" placeholder="Username" required>
+          </div>
+          <div class="form-group">
+            <input type="email" id="reg-email" placeholder="Email" required>
+          </div>
+          <div class="form-group">
+            <input type="password" id="reg-password" placeholder="Password" required>
+          </div>
+          <button type="submit" class="btn btn-primary">Register</button>
+          <p class="auth-link">
+            <a href="#" id="show-login">Already have account?</a>
+          </p>
+          <div class="error" id="register-error"></div>
+        </form>
+
+        <!-- Login form -->
+        <form id="login-form" class="auth-form hidden">
+          <h2>Welcome Back</h2>
+          <div class="form-group">
+            <input type="text" id="login-username" placeholder="Username" required>
+          </div>
+          <div class="form-group">
+            <input type="password" id="login-password" placeholder="Password" required>
+          </div>
+          <button type="submit" class="btn btn-primary">Login</button>
+          <p class="auth-link">
+            <a href="#" id="show-register">Create account</a>
+          </p>
+          <div class="error" id="login-error"></div>
+        </form>
+      </div>
+
+      <!-- Right: Features panel -->
+      <div class="features-panel">
+        <h3>Why IntHub?</h3>
+        <p>Find your next opportunity with the power of intelligent matching.</p>
+        <div>
+          <span class="feature-tag">Job Feed</span>
+          <span class="feature-tag">Skill Verification</span>
+          <span class="feature-tag">Tracker</span>
+        </div>
+        <p style="margin-top:20px;font-size:12px;color: var(--text-muted);">
+          All in your browser. No tracking. No selling data.
+        </p>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // Simple auth forms — posts to /api/login or /api/register
+    const $ = s => document.querySelector(s);
+
+    function showError(el, msg) {
+      el.textContent = msg;
+      el.classList.add('show');
+      setTimeout(() => el.classList.remove('show'), 5000);
+    }
+
+    function hideAllForms() {
+      $('#login-form').style.display = 'none';
+      $('#register-form').style.display = 'none';
+    }
+
+    function showForm(name) {
+      hideAllForms();
+      $(`#${name}-form`).style.display = 'block';
+    }
+
+    $('#register-form').addEventListener('submit', async e => {
+      e.preventDefault();
+      const username = $('#reg-username').value.trim();
+      const email = $('#reg-email').value.trim();
+      const password = $('#reg-password').value.trim();
+      const error = $('#register-error');
+
+      if (!username || !email || !password) { showError(error, 'All fields required'); return; }
+
+      const btn = e.target.querySelector('button[type="submit"]');
+      const orig = btn.textContent;
+      btn.textContent = 'Registering...';
+      btn.disabled = true;
+
+      try {
+        const res = await fetch('/api/register', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ username, email, password })
+        });
+        const data = await res.json();
+
+        if (res.ok) {
+          localStorage.setItem('inthub_token', data.user.id);
+          localStorage.setItem('inthub_user', JSON.stringify({ username }));
+          window.location.href = '/dashboard';
+        } else {
+          showError(error, data.error || 'Registration failed');
+        }
+      } catch (err) {
+        showError(error, 'Connection error. Check your internet.');
+      } finally {
+        btn.textContent = orig;
+        btn.disabled = false;
+      }
+    });
+
+    $('#login-form').addEventListener('submit', async e => {
+      e.preventDefault();
+      const username = $('#login-username').value.trim();
+      const password = $('#login-password').value.trim();
+      const error = $('#login-error');
+
+      if (!username || !password) { showError(error, 'Username and password required'); return; }
+
+      const btn = e.target.querySelector('button[type="submit"]');
+      const orig = btn.textContent;
+      btn.textContent = 'Logging in...';
+      btn.disabled = true;
+
+      try {
+        const res = await fetch('/api/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ username, password })
+        });
+        const data = await res.json();
+
+        if (res.ok) {
+          localStorage.setItem('inthub_token', data.user.id);
+          localStorage.setItem('inthub_user', JSON.stringify({ username }));
+          window.location.href = '/dashboard';
+        } else {
+          showError(error, data.error || 'Invalid username or password');
+        }
+      } catch (err) {
+        showError(error, 'Connection error. Check your internet.');
+      } finally {
+        btn.textContent = orig;
+        btn.disabled = false;
+      }
+    });
+
+    // Tab switching
+    document.querySelectorAll('.auth-tab').forEach(tab => {
+      tab.addEventListener('click', () => {
+        document.querySelectorAll('.auth-tab').forEach(t => t.classList.remove('active'));
+        document.querySelectorAll('.auth-form').forEach(f => f.classList.add('hidden'));
+        tab.classList.add('active');
+        $(`#${tab.dataset.tab}-form`).classList.remove('hidden');
+        $(`#${tab.dataset.tab}-form`).classList.add('active');
+      });
+    });
+  </script>
+</body>
+</html>
