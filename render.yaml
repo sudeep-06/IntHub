@@ -58,15 +58,13 @@ services:
       - key: LOG_LEVEL
         value: info
 
+ 
   - type: worker
-  name: inthub-worker
-  runtime: docker
-  dockerfilePath: ./Dockerfile
-  dockerContext: .
-  dockerCommand: node --import tsx src/worker.ts
-    # Entrypoint still runs (ROLE=worker → env validation, no migrations);
-    # this replaces the image CMD (which boots the API server).
-    startCommand: node --import tsx src/worker.ts
+    name: inthub-worker
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    dockerCommand: node --import tsx src/worker.ts
     envVars:
       - key: NODE_ENV
         value: production
