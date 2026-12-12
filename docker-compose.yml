@@ -1,0 +1,110 @@
+# IntHub production stack — modular monolith (api + worker + PostgreSQL).
+#
+# Safety rules baked in:
+#   * Data lives ONLY in the named volumes below (pgdata, uploads). Backups
+#     go to a host bind-mount (BACKUP_HOST_DIR) so they survive volume ops.
+#   * NEVER run `docker compose down -v` against a real environment: it
+#     deletes pgdata. Stop with `docker compose down` (volumes preserved).
+#   * Required secrets have no defaults (${VAR:?...}): compose refuses to
+#     start when they are missing. Copy .env.example to .env and fill it in.
+#   * Database password must be URL-safe ([A-Za-z0-9._-]) because it is
+#     interpolated into DATABASE_URL.
+#
+# Usage:
+#   cp .env.example .env   # fill POSTGRES_PASSWORD + AUTH_SECRET
+#   scripts/validate-env.sh --host-ports
+#   docker compose up -d --build
+#   docker compose exec api sh /app/scripts/backup.sh
+#
+# Isolated test stacks: use a distinct project name + ports, e.g.
+#   docker compose -p inthubp3 --env-file /tmp/test.env up -d
+# (volumes/networks are project-prefixed and cannot collide with staging).
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: "${POSTGRES_USER:-inthub}"
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required (see .env.example)}"
+      POSTGRES_DB: "${POSTGRES_DB:-inthub}"
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-inthub} -d $${POSTGRES_DB:-inthub}"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    environment:
+      ROLE: api
+      NODE_ENV: production
+      HOST: 0.0.0.0
+      INTHUB_PORT: "4000"
+      AUTH_SECRET: "${AUTH_SECRET:?AUTH_SECRET is required, >= 32 chars (see .env.example)}"
+      DATABASE_URL: "postgres://${POSTGRES_USER:-inthub}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-inthub}"
+      STORAGE_DIR: /data/uploads
+      BACKUP_DIR: /backups
+      RETENTION_DAYS: "${RETENTION_DAYS:-30}"
+      WEB_ORIGIN: "${WEB_ORIGIN:-http://127.0.0.1:4000}"
+      LOG_LEVEL: "${LOG_LEVEL:-info}"
+      EMAIL_PROVIDER: "${EMAIL_PROVIDER:-auto}"
+      RESEND_API_KEY: "${RESEND_API_KEY:-}"
+      EMAIL_FROM: "${EMAIL_FROM:-IntHub <no-reply@inthub.app>}"
+      APP_BASE_URL: "${APP_BASE_URL:-http://127.0.0.1:4000}"
+      REQUIRE_EMAIL_VERIFICATION: "${REQUIRE_EMAIL_VERIFICATION:-false}"
+      S3_BUCKET: "${S3_BUCKET:-}"
+      S3_REGION: "${S3_REGION:-us-east-1}"
+      S3_ENDPOINT: "${S3_ENDPOINT:-}"
+    ports:
+      - "${API_PORT:-4000}:4000"
+    volumes:
+      - uploads:/data/uploads
+      - "${BACKUP_HOST_DIR:-./backups}:/backups"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  worker:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    command: ["node", "--import", "tsx", "src/worker.ts"]
+    environment:
+      ROLE: worker
+      NODE_ENV: production
+      AUTH_SECRET: "${AUTH_SECRET:?AUTH_SECRET is required, >= 32 chars (see .env.example)}"
+      DATABASE_URL: "postgres://${POSTGRES_USER:-inthub}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-inthub}"
+      STORAGE_DIR: /data/uploads
+      LOG_LEVEL: "${LOG_LEVEL:-info}"
+      EMAIL_PROVIDER: "${EMAIL_PROVIDER:-auto}"
+      RESEND_API_KEY: "${RESEND_API_KEY:-}"
+      EMAIL_FROM: "${EMAIL_FROM:-IntHub <no-reply@inthub.app>}"
+      APP_BASE_URL: "${APP_BASE_URL:-http://127.0.0.1:4000}"
+      S3_BUCKET: "${S3_BUCKET:-}"
+      S3_REGION: "${S3_REGION:-us-east-1}"
+      S3_ENDPOINT: "${S3_ENDPOINT:-}"
+    volumes:
+      - uploads:/data/uploads
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "scripts/worker-healthcheck.mjs"]
+      interval: 20s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+
+volumes:
+  pgdata:
+  uploads:

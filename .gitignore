@@ -15,3 +15,8 @@ src/styles/tokens.generated.css
 
 # local API database
 apps/api/data/
+backups/
+backups-staging/
+smoke-presigned.txt
+.env.staging
+.env.production

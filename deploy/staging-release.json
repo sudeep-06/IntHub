@@ -1,0 +1,10 @@
+{
+  "imageTag": "inthub-staging-api:p6.2-b55a12c-202612111524",
+  "gitSha": "b55a12c",
+  "deployedAt": "2026-12-11T09:55:45.833Z",
+  "previousTag": "p6.2-b55a12c-202612110722",
+  "latestMigration": "0009_dedupe_partial.sql",
+  "project": "inthub-staging",
+  "smoke": "pass",
+  "jsdomSuite": "blocked (documented)"
+}

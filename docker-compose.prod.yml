@@ -1,0 +1,26 @@
+# Production compose override — merge on top of docker-compose.yml:
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml pull
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
+# IMAGE_TAG is required (set by CI/deploy workflow to the git SHA or release tag).
+# Staging uses the same override with a staging .env (different ports/hosts)
+# and GitHub Environment protection — see .github/workflows/deploy.yml.
+
+services:
+  api:
+    build: !reset null
+    image: "ghcr.io/sudeep-06/inthub-api:${IMAGE_TAG:?IMAGE_TAG is required}"
+    pull_policy: always
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+  worker:
+    build: !reset null
+    image: "ghcr.io/sudeep-06/inthub-api:${IMAGE_TAG:?IMAGE_TAG is required}"
+    pull_policy: always
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"

@@ -50,3 +50,61 @@ describe('stripHtml', () => {
     expect(stripHtml('<style>.a{}</style><script>alert(1)</script><p>Hi</p>')).toBe('Hi');
   });
 });
+
+describe('scoreJob v2 components (P7)', () => {
+  it('required/preferred skills drive the skills component deterministically', () => {
+    const ctx = { requiredSkills: ['React', 'TypeScript'], preferredSkills: ['Go', 'Rust'] };
+    const full = scoreJob(['React'], 'Frontend Engineer', ['React', 'TypeScript', 'Go', 'Rust'], ctx);
+    expect(full.components.skills).toBe(100);
+    const half = scoreJob(['React'], 'Frontend Engineer', ['React'], ctx);
+    // 0.75 * 0.5 required + 0.25 * 0 preferred = 37.5 -> 38
+    expect(half.components.skills).toBe(38);
+    expect(half.missingSkills).toContain('typescript');
+  });
+
+  it('experience component handles below-minimum, in-range, and missing data', () => {
+    const base = { candidateExperienceYears: 1, jobExperienceMinYears: 4 };
+    expect(scoreJob(['Go'], 'Dev', ['Go'], base).components.experience).toBe(25);
+    expect(
+      scoreJob(['Go'], 'Dev', ['Go'], { candidateExperienceYears: 6, jobExperienceMinYears: 4 }).components.experience,
+    ).toBe(100);
+    expect(
+      scoreJob(['Go'], 'Dev', ['Go'], { candidateExperienceYears: null, jobExperienceMinYears: 4 }).components.experience,
+    ).toBeNull();
+  });
+
+  it('role/location/salary components use only real supplied data', () => {
+    const result = scoreJob(['React'], 'Frontend Engineer', ['React'], {
+      candidateRoleHints: ['Frontend Developer'],
+      candidateWorkModes: ['Remote'],
+      candidateLocation: 'Berlin',
+      jobWorkplaceType: 'remote',
+      jobLocation: 'Berlin',
+      expectedSalary: '€80k',
+      jobSalaryMin: 60000,
+      jobSalaryMax: 90000,
+    });
+    expect(result.components.role).toBe(100);
+    expect(result.components.location).toBe(100);
+    expect(result.components.salary).toBe(100);
+    expect(result.score).not.toBeNull();
+  });
+
+  it('unparseable salary expectations yield a null salary component (no fabrication)', () => {
+    const result = scoreJob(['React'], 'Dev', ['React'], {
+      expectedSalary: 'negotiable',
+      jobSalaryMin: 1000,
+      jobSalaryMax: 2000,
+    });
+    expect(result.components.salary).toBeNull();
+  });
+
+  it('zero skill hits score 0 even with other components present', () => {
+    const result = scoreJob(['Kubernetes'], 'DevOps Engineer', ['Cooking'], {
+      candidateRoleHints: ['DevOps Engineer'],
+      candidateWorkModes: ['Remote'],
+      jobWorkplaceType: 'remote',
+    });
+    expect(result.score).toBe(0);
+  });
+});

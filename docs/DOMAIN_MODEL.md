@@ -1,6 +1,31 @@
-# IntHub — Domain Model (M0)
+# IntHub — Domain Model (M0, reconciled for P1)
 
-Version 1.0 · Pure TypeScript. No React, no browser APIs, no Dexie.
+Version 1.1 · Pure TypeScript. No React, no browser APIs, no Dexie.
+
+> **P1 reconciliation (ADR-001):** the entities below remain the domain
+> vocabulary, but persistence and ownership are now **server-first**:
+> PostgreSQL rows (see `DATABASE_SCHEMA.md`) are authoritative, Dexie is
+> never an entity store, and every entity is owned/scoped as follows.
+> Where M0 text says "local record" / "one profile per browser", read
+> "server record scoped by authenticated user".
+
+| M0 entity | P1 table(s) | Ownership rule |
+| --- | --- | --- |
+| Profile (candidate) | `users` + `candidate_profiles` + `user_settings` | Self, admin, or related recruiter (contact fields gated) |
+| Skill / VerifiedSkill | `skills` (taxonomy) + `candidate_skills` | Skill rows shared taxonomy; assignments owner-scoped |
+| Job / JobSkill | `jobs` + `job_skills` | Public feed (authenticated reads); employer jobs owned via `company_id` membership |
+| JobMatch | Computed value object (no table in P1) | Scored server-side per request from caller skills (`src/matching.ts`) |
+| Application | `applications` (snapshot fields) | Candidate-owner; related-company recruiters may view/update stage |
+| Resume / ResumeVersion | `resumes` (text fields + file metadata) | Owner (+admin); file bytes in object storage |
+| Assessment / Attempt | Not yet server-persisted (M0 client-side; P2) | — |
+| AlertRule / Notification | `notifications` (in-app; alerts engine P2) | Recipient-scoped |
+| UserPreferences | `user_settings` | Self |
+| ActivityLog | Server structured logs (pino) + `ingestion_runs` ledger | Operator-only |
+
+New in P1 (no M0 counterpart): `Company`, `CompanyMember`, `RecruiterProfile`,
+`Session`, `BackgroundJob`, `IngestionRun` — required by the server-first
+marketplace. Application stage machine and matching invariants from M0 are
+preserved unchanged.
 
 ## 1. Conventions
 

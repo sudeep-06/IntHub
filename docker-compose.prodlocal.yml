@@ -1,0 +1,24 @@
+# Production-CONFIGURATION verification override (P6.6) — LOCAL ONLY.
+# Merge order: docker-compose.yml → docker-compose.staging.yml → this file.
+# This is NOT a production deployment: no domain, internal-CA TLS, local host,
+# MinIO storage, honest unconfigured email. It verifies that the production
+# configuration (NODE_ENV=production semantics) boots, migrates, and serves.
+# Tear down with: docker compose -p inthub-prodlocal ... down (volumes kept
+# unless deliberately removed by exact name).
+
+services:
+  api:
+    environment:
+      NODE_ENV: production
+      EMAIL_PROVIDER: "auto"
+      RESEND_API_KEY: ""
+      REQUIRE_EMAIL_VERIFICATION: "true"
+      APP_BASE_URL: "${APP_BASE_URL:-https://localhost:18444}"
+      WEB_ORIGIN: "${WEB_ORIGIN:-https://localhost:18444}"
+  worker:
+    environment:
+      NODE_ENV: production
+      EMAIL_PROVIDER: "auto"
+      RESEND_API_KEY: ""
+      REQUIRE_EMAIL_VERIFICATION: "true"
+      APP_BASE_URL: "${APP_BASE_URL:-https://localhost:18444}"

@@ -1,5 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useState } from 'react';
+import { Download, FileUp, Trash2 } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { ConfirmDialog } from '@/components/feedback/ConfirmDialog';
+import { Skeleton } from '@/components/ui/skeleton';
 import { ContextBar } from '@/components/layout/ContextBar';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { Button } from '@/components/ui/button';
@@ -12,6 +15,36 @@ export function ResumePage() {
   const { user } = useAuth();
   const queryClient = useQueryClient();
   const resume = useQuery({ queryKey: ['resume'], queryFn: api.resume });
+  const files = useQuery({ queryKey: ['resumes'], queryFn: api.resumes });
+  const fileInput = useRef<HTMLInputElement>(null);
+  const [deleteId, setDeleteId] = useState<string | null>(null);
+  const [fileStatus, setFileStatus] = useState('');
+
+  const uploadFile = useMutation({
+    mutationFn: (file: File) => api.uploadResume(file),
+    onSuccess: async () => {
+      setFileStatus('Resume uploaded and processing.');
+      await queryClient.invalidateQueries({ queryKey: ['resumes'] });
+    },
+    onError: () => setFileStatus('Upload failed. Use PDF/Word/text up to 5 MB.'),
+  });
+
+  const deleteFile = useMutation({
+    mutationFn: (id: string) => api.deleteResume(id),
+    onSuccess: async () => {
+      setFileStatus('Resume deleted.');
+      await queryClient.invalidateQueries({ queryKey: ['resumes'] });
+    },
+  });
+
+  async function downloadFile(id: string) {
+    try {
+      const url = await api.resumeDownloadUrl(id);
+      window.open(url, '_blank', 'noopener,noreferrer');
+    } catch {
+      setFileStatus('Could not create a download link.');
+    }
+  }
 
   const [title, setTitle] = useState('');
   const [summary, setSummary] = useState('');
@@ -136,7 +169,73 @@ export function ResumePage() {
             </CardContent>
           </Card>
         </div>
+
+        <Card className="mt-3">
+          <CardHeader className="flex-row items-center justify-between">
+            <CardTitle>Uploaded resume files</CardTitle>
+            <div>
+              <input
+                ref={fileInput}
+                type="file"
+                accept=".pdf,.doc,.docx,.txt,application/pdf,text/plain"
+                className="sr-only"
+                aria-label="Upload resume file"
+                onChange={(event) => {
+                  const file = event.target.files?.[0];
+                  if (file) uploadFile.mutate(file);
+                  event.target.value = '';
+                }}
+              />
+              <Button variant="secondary" size="sm" onClick={() => fileInput.current?.click()} disabled={uploadFile.isPending}>
+                <FileUp aria-hidden="true" className="size-3.5" />
+                {uploadFile.isPending ? 'Uploading…' : 'Upload file'}
+              </Button>
+            </div>
+          </CardHeader>
+          <CardContent className="space-y-2">
+            {fileStatus ? <p className="text-2xs text-body" role="status">{fileStatus}</p> : null}
+            {files.isLoading ? (
+              <Skeleton className="h-16 w-full" />
+            ) : files.isError ? (
+              <p className="text-xs text-danger">Could not load uploaded files.</p>
+            ) : (files.data?.resumes ?? []).filter((r) => r.hasFile).length === 0 ? (
+              <p className="text-xs text-body">
+                No uploaded files yet. Files are stored privately; recruiters you applied to can download them via expiring links.
+              </p>
+            ) : (
+              <ul className="space-y-2">
+                {(files.data?.resumes ?? []).filter((r) => r.hasFile).map((r) => (
+                  <li key={r.id} className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-line px-3 py-2">
+                    <span className="min-w-0 text-xs text-ink">
+                      {r.fileName || 'Resume file'}
+                      <span className="text-body"> · {(r.sizeBytes / 1024).toFixed(0)} KB · {r.processingStatus}</span>
+                    </span>
+                    <span className="flex items-center gap-1.5">
+                      <Button variant="secondary" size="sm" onClick={() => void downloadFile(r.id)}>
+                        <Download aria-hidden="true" className="size-3.5" />
+                        Download
+                      </Button>
+                      <Button variant="ghost" size="icon" aria-label={`Delete ${r.fileName}`} onClick={() => setDeleteId(r.id)}>
+                        <Trash2 aria-hidden="true" className="size-3.5" />
+                      </Button>
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </CardContent>
+        </Card>
       </div>
+
+      <ConfirmDialog
+        open={deleteId !== null}
+        onOpenChange={(open) => { if (!open) setDeleteId(null); }}
+        title="Delete this resume file?"
+        description="The file is removed from private storage permanently."
+        confirmLabel="Delete"
+        tone="danger"
+        onConfirm={() => { if (deleteId) deleteFile.mutate(deleteId); }}
+      />
     </>
   );
 }

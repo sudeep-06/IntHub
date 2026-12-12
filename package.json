@@ -17,6 +17,17 @@
     "lint": "pnpm -r lint",
     "test": "pnpm -r test",
     "size": "pnpm --filter @inthub/web size",
-    "check:all": "pnpm typecheck && pnpm lint && pnpm test && pnpm build && pnpm size"
+    "check:all": "pnpm typecheck && pnpm lint && pnpm test && pnpm build && pnpm size",
+    "db:migrate": "pnpm --filter @inthub/api db:migrate",
+    "db:migrate:sqlite": "pnpm --filter @inthub/api db:migrate:sqlite",
+    "db:seed-demo": "pnpm --filter @inthub/api db:seed-demo",
+    "worker": "pnpm --filter @inthub/api worker",
+    "docker:up": "docker compose up -d --build",
+    "docker:down": "docker compose down",
+    "docker:ps": "docker compose ps",
+    "db:backup": "sh scripts/backup.sh",
+    "db:verify-backup": "sh scripts/verify-backup.sh",
+    "db:restore": "sh scripts/restore.sh",
+    "env:validate": "sh scripts/validate-env.sh"
   }
 }

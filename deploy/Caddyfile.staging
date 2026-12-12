@@ -1,0 +1,25 @@
+# Staging reverse proxy (Caddy): TLS termination via Caddy's internal CA
+# for localhost (browser warnings expected locally; real staging domains
+# get automatic Let's Encrypt by replacing the site address).
+# Health routing: /api/v1/health* passes through; security headers added
+# here complement (never weaken) the app's helmet headers.
+
+localhost {
+	tls internal
+
+	encode gzip
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options nosniff
+		Referrer-Policy no-referrer
+		-Server
+	}
+
+	reverse_proxy api:4000
+
+	log {
+		output file /data/access.log
+		format json
+	}
+}

@@ -1,254 +1,140 @@
-# IntHub — Provider & API Contracts (M0)
+# IntHub — API Contracts (P1)
 
-Version 1.0 · Facts below were verified against the live endpoints on 2026-12-10.
+Version 2.0 · REST/JSON · Base: `/api/v1` (legacy alias: `/api`)
 
-## 1. Provider contract
+> Provider ingestion contracts (Remotive/Arbeitnow field mapping) are
+> unchanged in substance and now execute **server-side** in
+> `apps/api/src/modules/jobs/providers.ts`. The browser no longer calls
+> providers directly (CSP `connect-src 'self'`).
 
-Every provider is a module that implements one interface. Nothing outside
-`integrations/jobs/providers/*` knows a provider's field names.
+## 1. Conventions
 
-```ts
-interface JobProvider {
-  readonly id: JobSourceId;                  // 'remotive' | 'arbeitnow'
-  readonly displayName: string;              // shown in attribution
-  readonly homepageUrl: string;              // link-back requirement
-  readonly isEnabledByDefault: boolean;
+- **Auth**: session cookie `inthub_session` (HttpOnly). Mutations with an
+  `Origin` header must originate from `WEB_ORIGIN` (CSRF defense-in-depth;
+  `SameSite=Lax` is primary).
+- **Success (single)**: resource object under its legacy key, e.g.
+  `{ user }`, `{ job }`, `{ application }`, `{ company }`.
+- **Success (list)**: `{ <resource>: [...], meta: { page, limit, total, totalPages } }`.
+  Pagination query: `page` (≥1, default 1), `limit` (1–100, default 20;
+  jobs feed default handled per-endpoint).
+- **Errors**: `{ error: { code, message, details? }, requestId }`.
+  Codes: `VALIDATION_FAILED` (400), `UNAUTHORIZED` (401), `FORBIDDEN` (403),
+  `NOT_FOUND` (404), `CONFLICT` (409), `RATE_LIMITED` (429),
+  `UPSTREAM` (502), `INTERNAL` (500).
+- **Validation**: Zod schemas per route; unknown query values are rejected
+  with `VALIDATION_FAILED` + flattened field details.
+- **Rate limiting**: auth endpoints 20/15min per IP (configurable,
+  successful requests exempt); API-wide default 300/min.
+- **Health**: `GET /health` liveness `{ ok: true }`;
+  `GET /health/ready` readiness `{ ok, db, jobs }` (503 when DB is down).
 
-  getProviderMetadata(): ProviderMetadata;   // limits, freshness, attribution text, docs URL
-  fetchJobs(query: ProviderQuery, signal: AbortSignal): Promise<ProviderPage>;
-  normalizeJob(raw: RawJob): Job | NormalizeRejection;
-  validateJob(job: unknown): Result<Job, ValidationIssue[]>;
-}
+## 2. Endpoints
 
-interface ProviderMetadata {
-  id: JobSourceId;
-  displayName: string;
-  docsUrl: string;
-  attribution: { text: string; url: string; required: boolean };
-  minRequestIntervalMs: number;      // local politeness floor
-  dailyRequestBudget: number;        // hard local cap
-  cacheTtlMs: number;
-  supportsPagination: boolean;
-  supportsSearch: boolean;           // false → filter client-side
-  supportsSalary: boolean;
-  supportsPaginationCursor: 'none' | 'page';
-}
-
-interface ProviderQuery { search?: string; category?: string; page?: number; limit?: number }
-
-interface ProviderPage {
-  jobs: RawJob[];                    // already mapped to the local RawJob shape
-  hasMore: boolean;
-  nextPage?: number;
-  fetchedAt: string;
-  rawCount: number;
-  rejectedCount: number;
-}
-
-type RawJob = {
-  sourceJobId: string; title: string; company: string; descriptionHtml: string;
-  tags: string[]; jobTypes: string[]; locationRaw: string; remoteFlag?: boolean;
-  salaryText?: string; postedAtRaw?: string; url: string; companyLogoUrl?: string;
-};
-```
-
-`RawJob` is the only provider-facing shape. Adapters map their own JSON into it, validated by a
-provider-specific Zod schema. A provider schema failure rejects the whole page (`SCHEMA_INVALID`) and
-disables that provider for the session, because silently dropping fields would misrepresent jobs.
-
-<a id="2"></a>
-## 2. Provider: Remotive
-
-| Item | Value |
-| --- | --- |
-| Endpoint | `GET https://remotive.com/api/remote-jobs` |
-| Query | `search` (title + description), `category` (slug), `company_name`, `limit` (documented but unreliable) |
-| Auth | none |
-| CORS | `access-control-allow-origin: *` — browser calls allowed |
-| Cache headers | `cache-control: no-store`, `cf-cache-status: HIT` |
-| Response envelope | `{ "00-warning", "0-legal-notice", "job-count", "total-job-count", "jobs": [] }` |
-| Job fields | `id` (number), `url`, `title`, `company_name`, `category`, `tags[]`, `job_type`, `candidate_required_location`, `salary` (free text, often `""`), `description` (HTML), `publication_date` (`"2026-12-07T01:10:52"`, no offset), `company_logo`, `company_logo_url` |
-| Pagination | none. Observed: `limit=2` returned 13 jobs; `job-count` matched the returned length. Treat one response as the complete feed. |
-| Rate limits | more than 2 requests/minute is blocked; Remotive asks for at most 4 requests/day; jobs are delayed 24 h |
-| Terms | must link to the job's Remotive URL and name Remotive as the source; must not republish to third-party job sites |
-
-Adapter rules:
-
-1. `sourceJobId = String(id)`; `url` is both `applyUrl` and `sourceUrl`.
-2. `workMode = 'remote'` — the board is remote-only. `location.raw = candidate_required_location`.
-3. Salary: if `salary` parses as a range with a currency and period (e.g. `$50/hr`, `€40,000-€50,000`),
-   store `{ text, min, max, currency, period }`; otherwise store `{ text }` only.
-4. `postedAt`: parse `publication_date` as UTC (the string has no offset). The UI shows the date only,
-   labelled "source date", so an offset assumption cannot mislead about hours.
-5. `job_type` → `EmploymentType`: `full_time`, `part_time`, `contract`, `internship` map directly;
-   anything else → `unknown` plus the raw value in the tooltip. A title keyword (`intern`,
-   `working student`) sets `internship` only as inferred evidence.
-6. `tags` become skill candidates only when they resolve in the skill lexicon; Remotive often uses
-   industry categories, which are ignored rather than mislabelled as skills.
-7. Ignore the `00-warning` and `0-legal-notice` keys; do not render them as data.
-8. Attribution component: "Jobs by [Remotive](https://remotive.com)" with a link to the job's
-   Remotive URL on every card and detail view. No `JobPosting` structured data is emitted for
-   Remotive jobs (their terms forbid republishing to third-party job aggregators).
-
-Local policy: minimum 15 minutes between requests, maximum 4 per rolling 24 h, `cacheTtlMs` 24 h.
-The fetch budget is stored in `metadata.fetchBudget.remotive`.
-
-## 3. Provider: Arbeitnow
-
-| Item | Value |
-| --- | --- |
-| Endpoint | `GET https://www.arbeitnow.com/api/job-board-api` (UK: `arbeitnow.co.uk`, same shape) |
-| Query | `page` (1-based), `visa_sponsorship=true｜false` |
-| Auth | none |
-| CORS | `access-control-allow-origin: *` — browser calls allowed |
-| Rate headers | `x-ratelimit-limit: 50`, `x-ratelimit-remaining` (advisory) |
-| Cache headers | `cache-control: private, max-age=432000` (5 days) |
-| Response envelope | `{ data: [], links: { first, last, prev, next }, meta: { current_page, per_page, from, to, terms, info } }` |
-| Job fields | `slug`, `company_name`, `title`, `description` (HTML, **entity-escaped**, e.g. `&lt;p&gt;`), `remote` (bool), `url`, `tags[]`, `job_types[]`, `location`, `created_at` (Unix seconds) |
-| Page size | observed 300 rows per page |
-| Pagination | `?page=N`; `links.next` present while more pages exist; no total count |
-| Search | no server-side search; filter client-side |
-| Salary | **no salary field exists** — IntHub never shows a salary for these jobs |
-| Terms | must link back to Arbeitnow.com; permission can be revoked; commercial use is by arrangement |
-
-Adapter rules:
-
-1. `sourceJobId = slug`; `url` is `applyUrl` and `sourceUrl`.
-2. `description`: decode HTML entities **once**, then sanitize with the allowlist. Never render the
-   raw string, and never decode twice (a second decode can revive a blocked tag).
-3. `remote === true` → `workMode: 'remote'` (stated). `false` → `'onsite'` with the tooltip "mode not
-   stated by the source; hybrid cannot be excluded".
-4. `location` is free text; no country parsing is attempted. `location.countryCode` stays undefined.
-5. `created_at * 1000` → `postedAt`. Values far in the future or before 2000 are rejected.
-6. `tags` are mostly industries; they resolve to skills only through the lexicon.
-7. `job_types` values (`Side`, `Full Time`, …) map where they match; unknown values become
-   `unknown`. German title keywords (`Praktikant`, `Werkstudent`, `Praktikum`, `Ausbildung`,
-   `Duales Studium`) set `internship` as inferred evidence.
-8. Attribution: "Jobs by [Arbeitnow](https://www.arbeitnow.com)" with the job URL linked on every card.
-
-Local policy: minimum 12 hours between refreshes, at most 3 pages per refresh, at most 6 pages per
-rolling 24 h, stop early when `x-ratelimit-remaining < 5`. Budget in `metadata.fetchBudget.arbeitnow`.
-
-## 4. Normalization pipeline
-
-```
-adapter.parse(rawJson)            provider Zod schema → RawJob[]
-  → decode + sanitize description  allowlist, no scripts, no event handlers, no iframes
-  → map location / work mode / employment type   table-driven, evidence recorded
-  → extract skills                 lexicon + section headings (deterministic)
-  → parse salary                   only when the source states one
-  → validate                       JobSchema, required fields, https URLs
-  → fingerprint                    sha256(company|title|location|first 200 chars of text)
-  → upsert                         transactional, per source
-```
-
-### 4.1 Skill extraction
-
-- Source: `packages/job-normalization/src/lexicon.ts`, ~250 entries (canonical name, aliases,
-  category, multi-word forms). Matching is case-insensitive with word boundaries; longest match wins;
-  a match inside a URL or an email address is ignored.
-- Classification:
-  - provider tag that resolves → `required`, evidence `stated`;
-  - term under a requirements heading (`requirements`, `you have`, `must have`, `qualifications`,
-    `what we look for`, `dein profil`, `anforderungen`) → `required`, evidence `inferred`;
-  - term under a nice-to-have heading (`nice to have`, `bonus`, `plus`, `preferred`,
-    `great to have`) → `preferred`, evidence `inferred`;
-  - term with no section context → `preferred`, evidence `inferred`, shown as "mentioned in the
-    description". IntHub does not upgrade a mention to a requirement.
-- Caps: 25 required, 15 preferred, ordered by first appearance. Empty lists stay empty.
-- No LLM, no embeddings, no translation.
-
-### 4.2 Sanitization
-
-Allowlist: `p, br, ul, ol, li, strong, em, b, i, h3, h4, a` (with `href` only, `https` or `mailto`,
-`rel="noopener noreferrer nofollow"`). Everything else is unwrapped (tags removed, text kept).
-Attributes other than `href` are dropped. `src`, `style`, `class`, `on*` are always dropped. Result is
-capped at 60 000 characters, `descriptionText` at 20 000. Links inside a description are shown with
-their host, with the same external-link treatment as any other outbound link.
-
-<a id="43"></a>
-### 4.3 Deduplication
-
-- Identity: `id = ${sourceId}:${sourceJobId}` (stable across fetches).
-- Same-source duplicate: unique compound index `[sourceId+fingerprint]`; the second row is merged
-  (prefer the longer description, union the tags, keep the earliest `firstSeenAt`).
-- Cross-source duplicate (both feeds carry the same posting): both rows are stored, because each
-  source needs its own attribution and apply link. The feed selector collapses rows that share a
-  fingerprint into one card with "Also listed on Remotive/Arbeitnow" and two source links. No stored
-  field, no destructive merge.
-- Vanished jobs: a job absent for 14 consecutive days, or with `expiresAt` in the past, is marked
-  `status: 'expired'` (never deleted while an application exists).
-
-## 5. HTTP client (`integrations/http`)
-
-One function, used by every adapter and by nothing else:
-
-```ts
-requestJson<T>({ url, schema, signal, timeoutMs = 15000, maxBytes = 8_000_000 }): Promise<Result<T, AppError>>
-```
-
-Rules:
-
-1. URL must be `https:` and must match the provider's configured host allowlist, compared by exact
-   origin (no substring checks). A user-supplied proxy URL is validated the same way.
-2. `AbortController` with a timeout; caller signal is chained, not replaced.
-3. Body read stops at `maxBytes`; larger responses abort with `BODY_TOO_LARGE`.
-4. `cache: 'no-store'` unless the provider's own cache header is respected (Remotive says no-store).
-5. Response is parsed as JSON, then validated by the provider schema. Non-JSON → `SCHEMA_INVALID`.
-6. `localOnlyMode` blocks the call before the socket opens and returns `OFFLINE_BYPASS`.
-7. No cookies, no credentials, no custom identity headers. `referer` is not set by the app.
-8. Every call is logged locally as `{ providerId, status, durationMs, bytes, at }` — no URLs with
-   query strings, no response bodies.
-
-## 6. Errors, retries, budgets
-
-| Code | Cause | Retry | UI |
+### Auth
+| Method & path | Auth | Body / notes | Success |
 | --- | --- | --- | --- |
-| `OFFLINE` | `navigator.onLine === false` or `localOnlyMode` | no | "You are offline. Showing saved jobs from <time>." |
-| `TIMEOUT` | abort by timeout | yes, ×2 | "The source did not answer. Retry?" |
-| `NETWORK` | fetch rejection | yes, ×2 | same |
-| `HTTP_5XX` | server error | yes, ×2 | same |
-| `HTTP_4XX` | 400/403/404 | no | "This source refused the request." |
-| `RATE_LIMITED` | 429 or `x-ratelimit-remaining < 5` | after `Retry-After`, else next window | "Source limit reached. Next refresh after <time>." |
-| `SCHEMA_INVALID` | Zod failure | no | "This source returned unexpected data. It is disabled for this session." |
-| `BODY_TOO_LARGE` | > 8 MB | no | as above |
-| `URL_NOT_ALLOWED` | allowlist or scheme failure | no | "Blocked an unexpected address." (also logged) |
+| `POST /auth/register` | public (rate-limited) | `{ name, email, password ≥8, role? candidate\|recruiter }` — admin never self-registrable; `ADMIN_EMAILS` honored | 201 `{ user }` + cookie |
+| `POST /auth/login` | public (rate-limited) | `{ email, password }`; generic failure message | `{ user }` + cookie |
+| `POST /auth/logout` | any | revokes current session server-side | `{ ok }` |
+| `GET /auth/me` | optional | — | `{ user \| null }` |
+| `POST /auth/demo` | public (rate-limited) | only when `ENABLE_DEMO_ACCOUNT=true` + env `DEMO_PASSWORD` | `{ user }` + cookie |
+| `DELETE /auth/me` | candidate/recruiter/admin (self) | soft-deletes account, revokes all sessions | `{ ok }` |
 
-Retry: maximum 2 attempts after the first, delays 1 s then 4 s, plus 0–250 ms jitter, only for
-`TIMEOUT`, `NETWORK`, `HTTP_5XX`. A retry never happens when the budget is exhausted. All sleeps use
-the injected clock so tests do not wait.
+`user`: `{ id, email, name, role, headline, location, github, linkedin, website, matchThreshold, roleTypes[], workModes[], alertsEnabled, createdAt }` (legacy shape + `role`).
 
-<a id="7"></a>
-## 7. Optional proxy (`services/job-proxy`)
+### Users / settings / export
+- `GET /users/me`, `PUT /users/me { name }`
+- `PUT /users/me/password { currentPassword, newPassword }` — revokes other sessions
+- `PUT /users/me/settings { matchThreshold?, alertsEnabled?, roleTypes?, workModes? }` (legacy: `PUT /settings`)
+- `GET /users/me/export` · legacy `GET /export` — own data only
 
-Purpose: let a user hide their IP from job providers. It does not make the user anonymous, and IntHub
-says so.
+### Candidates & skills
+- `GET|PUT /candidates/me` (candidate/admin); legacy `PUT /profile`
+- `GET /candidates/:userId` — owner, admin, or related recruiter only (403 otherwise)
+- `GET /skills`, `POST /skills { name }`, `DELETE /skills/:id` (owner-scoped; aliases under `/candidates/me/skills`)
+- `GET /dashboard`, `GET /analytics` (candidate/admin)
 
-```
-GET /api/jobs?provider=remotive&page=1&search=<q>
-→ 200 application/json, upstream body passed through unmodified after schema validation
-→ 400 unknown provider | 405 not GET | 429 local limit | 502 upstream error
-```
+### Companies & recruiters
+- `POST /companies` (recruiter/admin), `GET /companies` (mine), `GET /companies/:id` (authenticated), `PATCH /companies/:id` (company owner/admin)
+- `POST /companies/:id/members { userId, role }` (company owner/admin)
+- `GET|PUT /recruiters/me` (recruiter/admin)
+- `GET /recruiters/applications` — applications to my companies
+- `GET /recruiters/candidates/:userId` — related applicants only
 
-Constraints:
+### Jobs
+- `GET /jobs?q&remote=1&employmentType&location&source&companyId&status&minScore&sort(score\|postedAt\|title)&page&limit`
+  → `{ jobs, meta, total, skillsUsed }`; scores computed server-side from the caller's skills
+- `GET /jobs/:id` → `{ job, saved }`
+- `POST /jobs` (recruiter/admin, member of company) — employer-posted job
+- `POST /jobs/refresh` (**admin only** — breaking change from P0's open endpoint; ingestion normally runs via worker/`ensureFresh`)
+- `POST|DELETE /jobs/:id/save`, `GET /saved`
 
-- Upstream hosts are hardcoded, not read from the query string (no open proxy).
-- Only these query keys are forwarded: `page`, `search`, `category`, `visa_sponsorship`.
-- Responses cached for 24 h (Remotive) / 12 h (Arbeitnow) at the edge to respect provider limits.
-- The function logs method, provider, status and duration. It does not log query strings, bodies or
-  client IPs beyond what the platform keeps by default. This is documented on the privacy screen.
-- Deployment docs state that the operator of the proxy can see requests, and that Vercel keeps
-  function logs. No claim of anonymity.
-- Disabled by default: the build works without it, and `networkMode: 'proxy'` requires a valid
-  `proxyUrl` in settings.
+### Applications
+- `GET /applications` (own), `POST /applications { jobId, stage?, resumeId? }` (idempotent per candidate+job), `GET /applications/:id` (owner/related recruiter/admin), `PATCH /applications/:id { stage?, notes?, resumeId? }`, `DELETE /applications/:id` (owner/admin; soft-delete)
+- Stages: `saved | applied | interviewing | offer | rejected`
 
-## 8. Contract tests
+### Resumes & notifications
+- `GET|PUT /resume` (legacy text resume), `GET /resumes`, `POST /resumes/:id/file` (multipart `file`, PDF/Word/txt ≤5MB → storage + `resume.process` job), `GET /resumes/:id/file` (owner/admin), `DELETE /resumes/:id`
+- `GET /notifications?unread=true`, `PATCH /notifications/:id/read`, `POST /notifications/read-all`
 
-- Recorded fixtures of both feeds (`tests/fixtures/providers/*.json`), captured once, committed, and
-  labelled with capture date. Fixtures are trimmed to 3–5 records to keep the repo small.
-- Schema tests: a fixture from 2026-12-10 must parse; a mutated fixture (missing `slug`, wrong type)
-  must be rejected with a precise path.
-- Live contract test: `pnpm test:contracts` is opt-in (`INTHUB_LIVE=1`), skipped in CI, and prints the
-  first divergence instead of failing the suite.
-- Adapter tests assert: URL origins, attribution fields present, no invented salary for Arbeitnow, no
-  raw HTML retention, fingerprint stability across runs.
+### Admin
+- `GET /admin/users?page&limit&role&q`, `PATCH /admin/users/:id { role?, status? }` (last-admin protections), `GET /admin/stats`
+
+## 3. Provider contracts (server-side ingestion)
+
+Unchanged from M0 §2–4: Remotive (no pagination, 24h-delayed feed, salary free-text) and Arbeitnow (paginated 300/page, no salary field, entity-escaped HTML) are fetched by `modules/jobs/providers.ts`, normalized (HTML stripped to text, tags capped), upserted transactionally by stable id (`remotive:<id>` / `arbeitnow:<slug>`), and ledgered in `ingestion_runs`. Attribution links (`url`) are preserved on every job.
+
+---
+
+## P2 addendum (2026-12-11)
+
+Canonical delta: `P2_API_CONTRACTS.md`. Highlights: candidate education/
+experience/certifications + photo + privacy visibility; company verification
++ invitations + logo; job lifecycle (draft/published/paused/closed/expired/
+archived) with FTS search and salary/experience/workplace/skill filters;
+application lifecycle with history, withdraw, internal notes, idempotency;
+saved-jobs pagination; signed resume downloads; admin company verification,
+job moderation, audit logs.
+
+---
+
+## P4 addendum (2026-12-11)
+
+Canonical delta: `P4_EMAIL_IMPLEMENTATION_REPORT.md`, `P4_NOTIFICATION_REPORT.md`, `P4_BACKGROUND_WORKER_REPORT.md`, `P4_STORAGE_REPORT.md`, `P4_SECURITY_REPORT.md`. Highlights: email verification + password reset tokens; transactional email via provider adapter with delivery tracking; expanded notification events (in-app + email); queue stale-job reclaim + admin failed-job/retry endpoints; S3-compatible storage with presigned downloads; admin integrations health. Migration `0003_integrations.sql`.
+
+---
+
+## P5 addendum (2026-12-11)
+
+Security/performance hardening is contract-neutral except: registration and password-reset now require ≥10-char passwords with a letter and a digit (login unchanged for legacy passwords); oversize uploads return 413; migrations 0004 (salary-sort index) + 0005 (trigger-maintained `tags_lower` + GIN) are additive. See `P5_SECURITY_REPORT.md`, `P5_PERFORMANCE_REPORT.md`, `P5_FINAL_PRODUCTION_READINESS.md`.
+
+---
+
+## P7 addendum (2026-12-11)
+
+Matching v2: deterministic multi-component scores (skills 60 / experience 15 / role 10 / location 10 / salary 5, renormalized over available data) with per-component breakdown (`components`) and employer-declared `requiredSkills`/`preferredSkills` on jobs. Relevance sort = FTS rank + title-phrase boost + small recency term. Feed dedupes cross-source duplicates by ingestion fingerprint. New: `GET /jobs/suggestions`, saved searches (`GET/POST/DELETE /searches`, candidate-owned, params sanitized to filter allowlist). See `P7_SEARCH_IMPLEMENTATION_REPORT.md` / `P7_MATCHING_ENGINE_REPORT.md`.
+
+---
+
+## P8 addendum (2026-12-11)
+
+Contract changes are additive only: job payloads already carry `components`/`fingerprint`/`requiredSkills`/`preferredSkills` (P7); feed `meta.total` now counts deduped results on SQL sorts; racing application stage PATCHes may return **409 Conflict** ("updated concurrently") instead of silently overwriting — clients should refresh and retry. Saved searches and suggestions (P7) unchanged. See `P8_FINAL_REPORT.md`.
+
+---
+
+## P9 addendum (2026-12-11)
+
+No contract changes. Acceptance re-verified every major contract against live
+staging (auth, candidates, resumes, jobs, applications incl. lifecycle
+transitions/internal-notes privacy, notifications, admin RBAC). Invalid stage
+transitions return 400; candidate stage mutation returns 403; duplicate apply
+returns 200 with the existing application id. See P9_FINAL_REPORT.md.
+
+---
+
+## P10 addendum (2026-12-11)
+
+No API contract changes. Serving-layer note: HTML shell responses now carry a
+browser-viable CSP (`connect-src 'self'`) while /api responses keep
+`default-src 'none'`; clients unaffected. Browser acceptance 12/12 against
+staging HTTPS. See P10_FINAL_RELEASE_REPORT.md.

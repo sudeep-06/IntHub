@@ -1,0 +1,16 @@
+.git
+node_modules
+**/node_modules
+apps/web/dist
+dist
+coverage
+playwright-report
+test-results
+.env
+.env.*
+!.env.example
+apps/api/data
+backups
+*.log
+.DS_Store
+.vercel

@@ -3,7 +3,7 @@ import { useState, type FormEvent } from 'react';
 import { Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { ApiError } from '@/lib/api';
+import { ApiError, api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 
 const proofs = [
@@ -28,7 +28,8 @@ export function WelcomePage() {
   const { user, loading, signIn, signUp, signInDemo } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
-  const [mode, setMode] = useState<'signin' | 'signup'>('signin');
+  const [mode, setMode] = useState<'signin' | 'signup' | 'forgot'>('signin');
+  const [notice, setNotice] = useState('');
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -44,6 +45,11 @@ export function WelcomePage() {
     setError('');
     setBusy(true);
     try {
+      if (mode === 'forgot') {
+        const result = await api.forgotPassword(email);
+        setNotice(result.message);
+        return;
+      }
       if (mode === 'signup') {
         await signUp(name, email, password);
       } else {
@@ -63,8 +69,12 @@ export function WelcomePage() {
     try {
       await signInDemo();
       navigate('/dashboard', { replace: true });
-    } catch {
-      setError('Could not start the demo session. Try again.');
+    } catch (cause) {
+      setError(
+        cause instanceof ApiError
+          ? cause.message
+          : 'Could not start the demo session. Try again.',
+      );
     } finally {
       setBusy(false);
     }
@@ -81,7 +91,7 @@ export function WelcomePage() {
         </div>
 
         <h1 className="mt-6 text-2xl font-bold text-ink">
-          {mode === 'signin' ? 'Welcome back' : 'Create your account'}
+          {mode === 'signin' ? 'Welcome back' : mode === 'signup' ? 'Create your account' : 'Reset your password'}
         </h1>
         <p className="mt-1 max-w-sm text-xs text-body">
           Internships and early-career roles, a readable match score, and every application in one place.
@@ -134,21 +144,54 @@ export function WelcomePage() {
             />
           </label>
 
-          <label className="block">
-            <span className="text-2xs font-medium text-ink">Password</span>
-            <Input
-              className="mt-1"
-              type="password"
-              value={password}
-              onChange={(event) => setPassword(event.target.value)}
-              autoComplete={mode === 'signup' ? 'new-password' : 'current-password'}
-              minLength={8}
-              required
-            />
-            <span className="mt-1 block text-2xs text-body">
-              {mode === 'signup' ? 'At least 8 characters.' : 'Use the password you signed up with.'}
-            </span>
-          </label>
+          {mode !== 'forgot' ? (
+            <label className="block">
+              <span className="text-2xs font-medium text-ink">Password</span>
+              <Input
+                className="mt-1"
+                type="password"
+                value={password}
+                onChange={(event) => setPassword(event.target.value)}
+                autoComplete={mode === 'signup' ? 'new-password' : 'current-password'}
+                minLength={10}
+                required
+              />
+              <span className="mt-1 block text-2xs text-body">
+                {mode === 'signup' ? 'At least 10 characters, with a letter and a number.' : 'Use the password you signed up with.'}
+              </span>
+            </label>
+          ) : (
+            <p className="text-xs text-body">Enter your account email and we will send a reset link (valid for 1 hour).</p>
+          )}
+
+          {notice ? (
+            <p role="status" className="rounded-md border border-line bg-canvas px-2.5 py-2 text-2xs text-body">
+              {notice}
+            </p>
+          ) : null}
+
+          {mode === 'signin' ? (
+            <p className="text-right">
+              <button
+                type="button"
+                className="text-2xs font-medium text-primary-strong underline"
+                onClick={() => { setMode('forgot'); setError(''); setNotice(''); }}
+              >
+                Forgot password?
+              </button>
+            </p>
+          ) : null}
+          {mode === 'forgot' ? (
+            <p className="text-right">
+              <button
+                type="button"
+                className="text-2xs font-medium text-primary-strong underline"
+                onClick={() => { setMode('signin'); setError(''); setNotice(''); }}
+              >
+                Back to sign in
+              </button>
+            </p>
+          ) : null}
 
           {error ? (
             <p role="alert" className="rounded-md border border-line bg-danger px-2.5 py-2 text-2xs text-danger-fg">
@@ -157,7 +200,7 @@ export function WelcomePage() {
           ) : null}
 
           <Button type="submit" variant="primary" size="lg" className="w-full" disabled={busy}>
-            {busy ? 'Working…' : mode === 'signin' ? 'Sign in' : 'Create account'}
+            {busy ? 'Working…' : mode === 'signin' ? 'Sign in' : mode === 'signup' ? 'Create account' : 'Send reset link'}
             <ArrowRight aria-hidden="true" />
           </Button>
         </form>

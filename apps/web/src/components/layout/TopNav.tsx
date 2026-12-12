@@ -1,10 +1,14 @@
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import {
   BarChart3,
+  Bell,
+  Bookmark,
   BriefcaseBusiness,
+  Building2,
   ChevronDown,
   Columns3,
   FileText,
+  Inbox,
   LayoutDashboard,
   LogOut,
   Settings,
@@ -43,11 +47,30 @@ export function TopNav() {
   const { user, signOut } = useAuth();
   const navigate = useNavigate();
 
+  // Role-aware navigation (UX only — the API enforces authorization).
+  const visibleTabs: readonly Tab[] = [
+    ...tabs,
+    ...(user?.role === 'recruiter' || user?.role === 'admin'
+      ? [
+          { to: '/company', label: 'Company', icon: Building2 },
+          { to: '/recruiter/jobs', label: 'Jobs', icon: BriefcaseBusiness },
+          { to: '/recruiter/applications', label: 'Applicants', icon: Inbox },
+        ]
+      : []),
+    ...(user?.role === 'admin' ? [{ to: '/admin', label: 'Admin', icon: ShieldCheck }] : []),
+  ];
+
+  const visibleMenu = [
+    ...menu,
+    { to: '/saved', label: 'Saved jobs', icon: Bookmark },
+    { to: '/notifications', label: 'Notifications', icon: Bell },
+  ];
+
   return (
     <header className="sticky top-0 z-30 border-b border-line bg-canvas">
       <div className="mx-auto flex w-full max-w-shell items-center justify-between gap-3 px-4 md:px-6">
         <nav aria-label="Primary" className="flex min-w-0 items-stretch overflow-x-auto">
-          {tabs.map(({ to, label, icon: Icon }) => (
+          {visibleTabs.map(({ to, label, icon: Icon }) => (
             <NavLink
               key={to}
               to={to}
@@ -87,8 +110,11 @@ export function TopNav() {
               sideOffset={6}
               className="z-40 w-52 rounded-md border border-line bg-card p-1 shadow-elevated"
             >
-              <p className="truncate px-2 py-1.5 text-2xs text-body">{user?.email ?? 'Not signed in'}</p>
-              {menu.map(({ to, label, icon: Icon }) => (
+              <p className="truncate px-2 py-1.5 text-2xs text-body">
+                {user?.email ?? 'Not signed in'}
+                {user ? <span className="capitalize"> · {user.role}</span> : null}
+              </p>
+              {visibleMenu.map(({ to, label, icon: Icon }) => (
                 <DropdownMenu.Item key={to} asChild>
                   <NavLink
                     to={to}

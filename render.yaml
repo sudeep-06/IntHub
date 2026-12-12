@@ -1,0 +1,107 @@
+# Render Blueprint — IntHub production (API web service + background worker).
+# Same Docker image/release for both services (Dockerfile at repo root).
+# Secrets are `sync: false` — Render prompts for them in the dashboard at
+# Blueprint apply time and stores them encrypted; never commit real values.
+# Apply: Render Dashboard → New → Blueprint → connect this repo → Apply.
+# See RENDER_DEPLOYMENT.md for the full operator walkthrough.
+
+services:
+  - type: web
+    name: inthub-api
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /api/v1/health/ready
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: HOST
+        value: 0.0.0.0
+      - key: ROLE
+        value: api
+      # Render injects PORT; env.ts falls back to it in production.
+      # Supabase Postgres (session-pooler or direct URI with ?sslmode=require).
+      - key: DATABASE_URL
+        sync: false
+      - key: AUTH_SECRET
+        sync: false
+      # Exact frontend origin, e.g. https://app.<domain> (no wildcard).
+      - key: WEB_ORIGIN
+        sync: false
+      - key: APP_BASE_URL
+        sync: false
+      # lax = same-site subdomains (app.<domain> + api.<domain>).
+      # Set to none only if frontend/API are on different registrable domains.
+      - key: SESSION_COOKIE_SAMESITE
+        value: lax
+      - key: ADMIN_EMAILS
+        sync: false
+      - key: EMAIL_PROVIDER
+        value: resend
+      - key: RESEND_API_KEY
+        sync: false
+      - key: EMAIL_FROM
+        sync: false
+      - key: REQUIRE_EMAIL_VERIFICATION
+        value: "true"
+      # Supabase Storage via its S3-compatible API.
+      - key: S3_BUCKET
+        sync: false
+      - key: S3_REGION
+        sync: false
+      - key: S3_ENDPOINT
+        sync: false
+      - key: AWS_ACCESS_KEY_ID
+        sync: false
+      - key: AWS_SECRET_ACCESS_KEY
+        sync: false
+      - key: LOG_LEVEL
+        value: info
+
+  - type: worker
+    name: inthub-worker
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    # Entrypoint still runs (ROLE=worker → env validation, no migrations);
+    # this replaces the image CMD (which boots the API server).
+    startCommand: node --import tsx src/worker.ts
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: HOST
+        value: 0.0.0.0
+      - key: ROLE
+        value: worker
+      - key: DATABASE_URL
+        sync: false
+      - key: AUTH_SECRET
+        sync: false
+      - key: WEB_ORIGIN
+        sync: false
+      - key: APP_BASE_URL
+        sync: false
+      - key: SESSION_COOKIE_SAMESITE
+        value: lax
+      - key: ADMIN_EMAILS
+        sync: false
+      - key: EMAIL_PROVIDER
+        value: resend
+      - key: RESEND_API_KEY
+        sync: false
+      - key: EMAIL_FROM
+        sync: false
+      - key: REQUIRE_EMAIL_VERIFICATION
+        value: "true"
+      - key: S3_BUCKET
+        sync: false
+      - key: S3_REGION
+        sync: false
+      - key: S3_ENDPOINT
+        sync: false
+      - key: AWS_ACCESS_KEY_ID
+        sync: false
+      - key: AWS_SECRET_ACCESS_KEY
+        sync: false
+      - key: LOG_LEVEL
+        value: info

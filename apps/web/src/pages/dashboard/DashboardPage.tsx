@@ -1,4 +1,5 @@
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useState } from 'react';
 import { BookmarkIcon, BriefcaseBusiness, CalendarCheck, Send } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { EmptyState } from '@/components/feedback/EmptyState';
@@ -15,17 +16,30 @@ import { api, relativeTime, type Application } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 
 const stageLabel: Record<Application['stage'], string> = {
-  saved: 'Saved',
   applied: 'Applied',
-  interviewing: 'Interviewing',
-  offer: 'Offer',
-  rejected: 'Closed',
+  under_review: 'Under review',
+  shortlisted: 'Shortlisted',
+  interview: 'Interview',
+  offered: 'Offered',
+  hired: 'Hired',
+  rejected: 'Rejected',
+  withdrawn: 'Withdrawn',
 };
 
 export function DashboardPage() {
   const { user } = useAuth();
+  const queryClient = useQueryClient();
+  const [resent, setResent] = useState(false);
   const dashboard = useQuery({ queryKey: ['dashboard'], queryFn: api.dashboard });
   const firstName = user?.name.split(/\s+/)[0] ?? 'there';
+
+  const resend = useMutation({
+    mutationFn: () => api.resendVerification(),
+    onSuccess: async () => {
+      setResent(true);
+      await queryClient.invalidateQueries({ queryKey: ['me'] });
+    },
+  });
 
   return (
     <>
@@ -40,6 +54,17 @@ export function DashboardPage() {
             </Button>
           }
         />
+
+        {user && user.emailVerified === false ? (
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-md border border-line bg-canvas px-3 py-2.5" role="status">
+            <p className="text-xs text-body">
+              Verify your email ({user.email}) to finish setting up your account and receive application updates by email.
+            </p>
+            <Button variant="secondary" size="sm" onClick={() => resend.mutate()} disabled={resend.isPending || resent}>
+              {resent ? 'Verification email sent' : resend.isPending ? 'Sending…' : 'Resend verification'}
+            </Button>
+          </div>
+        ) : null}
 
         {dashboard.isError ? (
           <Card>

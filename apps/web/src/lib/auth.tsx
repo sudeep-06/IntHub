@@ -1,7 +1,8 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { createContext, useCallback, useContext, useMemo, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, type ReactNode } from 'react';
 import { Navigate, Outlet, useLocation } from 'react-router-dom';
-import { api, type User } from '@/lib/api';
+import { api, setUnauthorizedHandler, type Role, type User } from '@/lib/api';
+import { clearServerCache } from '@/lib/offline-cache';
 
 interface AuthValue {
   user: User | null;
@@ -23,6 +24,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     staleTime: 60_000,
     retry: false,
   });
+
+  // Expired session (401 on a protected request): drop auth state and the
+  // optional offline cache immediately; RequireAuth then redirects to sign-in.
+  useEffect(() => {
+    setUnauthorizedHandler(() => {
+      queryClient.clear();
+      queryClient.setQueryData(['me'], { user: null });
+      void clearServerCache();
+    });
+    return () => setUnauthorizedHandler(null);
+  }, [queryClient]);
 
   const setUser = useCallback(
     (user: User) => {
@@ -57,6 +69,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const signOut = useCallback(async () => {
     await api.logout();
+    await clearServerCache();
     queryClient.setQueryData(['me'], { user: null });
     queryClient.clear();
   }, [queryClient]);
@@ -73,6 +86,26 @@ export function useAuth(): AuthValue {
   const value = useContext(AuthContext);
   if (!value) throw new Error('useAuth must be used inside AuthProvider');
   return value;
+}
+
+/** UX-level role gate only — the server always re-checks authorization. */
+export function RequireRole({ roles }: { roles: Role[] }) {
+  const { user, loading } = useAuth();
+  const location = useLocation();
+  if (loading) {
+    return (
+      <div className="grid min-h-dvh place-items-center bg-canvas text-sm text-body" role="status">
+        Loading your workspace…
+      </div>
+    );
+  }
+  if (!user) {
+    return <Navigate to="/" replace state={{ from: `${location.pathname}${location.search}` }} />;
+  }
+  if (!roles.includes(user.role)) {
+    return <Navigate to="/dashboard" replace />;
+  }
+  return <Outlet />;
 }
 
 export function RequireAuth() {

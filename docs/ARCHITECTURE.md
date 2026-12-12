@@ -1,256 +1,227 @@
-# IntHub — System Architecture (M0)
+# IntHub — System Architecture (P1, server-first)
 
-Version 1.0 · Status: for review
+Version 2.0 · Status: implemented (P1)
+
+> **Supersedes** the M0 local-first architecture. The original document is
+> preserved verbatim as `ARCHITECTURE.local-first-v1.md`. The decision and
+> rationale are recorded in `architecture/ADR-001-server-first-saas.md` and
+> `architecture/ADR-002-foundation-choices.md`.
 
 ## 1. Shape
 
-A static single-page application plus a pnpm workspace of pure TypeScript packages. No server is
-required to run any candidate workflow. An optional serverless proxy exists only to hide the
-candidate's IP from job providers and is disabled by default.
+IntHub is a **server-first SaaS modular monolith**:
 
-```mermaid
-flowchart TB
-  subgraph Browser
-    subgraph Presentation["Presentation layer (React)"]
-      P1[Pages + routes]
-      P2[Feature UI]
-      P3[components/ui, cards, charts, forms]
-      P4[Zustand view state · TanStack Query external state]
-    end
-    subgraph Application["Application layer (use cases)"]
-      U1[discovery] 
-      U2[matching]
-      U3[applications]
-      U4[resume]
-      U5[verification]
-      U6[analytics]
-      U7[alerts]
-      U8[portability]
-    end
-    subgraph Domain["Domain layer (pure TS, packages/*)"]
-      D1[entities + invariants]
-      D2[matching-engine]
-      D3[job-normalization]
-      D4[schemas (Zod)]
-    end
-    subgraph Infra["Infrastructure"]
-      I1[Persistence: Dexie / IndexedDB]
-      I2[Integrations: provider adapters]
-      I3[Workers: matching, normalize, analytics, assessment runner]
-      I4[Security: CSP, crypto, sanitize, import guard]
-      I5[Service Worker: Workbox precache]
-      I6[Logging: local structured log]
-    end
-  end
-  Providers[(Remotive API)]:::ext
-  Arbeit[(Arbeitnow API)]:::ext
-  Proxy[Optional proxy (off by default)]:::ext
-  P1 --> P2 --> U1 & U2 & U3 & U4 & U5 & U6 & U7 & U8
-  U1 --> D3
-  U2 --> D2
-  U3 --> D1
-  U4 --> D1
-  U5 --> D1
-  U6 --> D4
-  U7 --> D1
-  U8 --> D4
-  U1 & U2 & U3 & U4 & U5 & U6 & U7 & U8 --> I1
-  U1 --> I2
-  U2 -.job batches.-> I3
-  U1 -.batch normalize.-> I3
-  U6 -.aggregate.-> I3
-  U5 --> I3
-  I2 --> Providers
-  I2 --> Arbeit
-  I2 -.when enabled.-> Proxy
-  I4 --> U8
-  I5 --> Browser
-  classDef ext fill:#F1F5F9,stroke:#E2E8F0,color:#475569
-```
+- **PostgreSQL is the authoritative source of truth** for all user-owned data.
+- The **Express/TypeScript API owns business logic, authorization, and data
+  integrity**. The React frontend is a presentation + caching layer; its
+  state is never authoritative.
+- **Dexie/IndexedDB is an optional read cache only** (`apps/web/src/lib/offline-cache.ts`):
+  job-feed payloads cached on success, served only when the network request
+  itself fails, cleared on every mutation, sign-out, and session expiry.
+- Job ingestion runs **server-side** (Remotive + Arbeitnow adapters),
+  independent of user sessions, through a PostgreSQL-backed background queue.
+- One process can serve API + built web app (`apps/api/src/server.ts`);
+  in production the API tier is stateless and horizontally scalable.
 
-## 2. Layers and dependency rule
+## 2. Backend modules (`apps/api/src/modules/`)
 
-Dependencies point inward only:
+Each module owns its routes, service (business logic), repository (data
+access), and validation schemas. Cross-module access goes through exported
+**services**, never another module's repository or raw tables.
 
-```
-pages/features (presentation)
-      ↓ may call
-application use cases
-      ↓ may call
-domain packages (pure)  ←  infrastructure implements domain ports
-```
-
-Hard rules, enforced by ESLint `import/no-restricted-paths` and a review checklist:
-
-| Rule | Why |
-| --- | --- |
-| No React import inside `core/`, `packages/`, `workers/` | Domain stays testable in Node |
-| No `dexie` import in `pages/**`, `components/**`, `features/**/*.tsx` | Presentation never touches IndexedDB |
-| No `fetch` outside `integrations/**` | One place for URL validation, timeout, retry, CSP |
-| No provider raw types outside `integrations/jobs/providers/**` | Provider independence |
-| No `Date.now()`, `Math.random()`, `Intl` inside `packages/matching-engine` | Determinism |
-| No `console.log` in committed source | Replaced by `core/logging` |
-
-## 3. Layer responsibilities
-
-### 3.1 Presentation
-
-Renders, navigates, collects input, shows loading/empty/offline/error states. Holds *view* state in
-Zustand (`ui` store: selected job, filters, density, drawer state) and *external* state in TanStack
-Query (feed queries only). Reads domain data through hooks in `features/*/hooks` that call use cases.
-Never computes a match score; never writes to Dexie directly.
-
-### 3.2 Application (use cases)
-
-Each use case is a single exported async function plus a type pair. Signature shape:
-
-```ts
-type UseCase<I, O> = (input: I, deps: Deps) => Promise<Result<O, AppError>>;
-```
-
-`Deps` is injected (repositories, clock, id generator, provider registry, logger). This makes every
-use case testable with in-memory fakes and keeps browser APIs at the edge.
-
-| Use case | Input | Output | Validation | Main errors |
-| --- | --- | --- | --- | --- |
-| `SearchJobs` | `{ query, filters, minScore, sort, page }` | `{ items: ScoredJob[], total, freshness }` | filter schema | `INVALID_FILTER` |
-| `FetchLiveListings` | `{ providerIds, query, page }` | `{ fetched, inserted, updated, skipped, sources[] }` | provider ids | `PROVIDER_RATE_LIMIT`, `PROVIDER_UNAVAILABLE`, `PROVIDER_BAD_RESPONSE`, `OFFLINE` |
-| `NormalizeJobs` | `{ raw[], providerId }` | `{ jobs: Job[], rejected: RejectReason[] }` | provider raw schema → `JobSchema` | `NORMALIZE_FAILED` |
-| `CalculateJobMatch` | `{ job, profile, skills, config }` | `JobMatch` | profile + job schema | `PROFILE_INCOMPLETE` |
-| `SaveJob` | `{ jobId }` | `{ application }` | job exists | `JOB_NOT_FOUND`, `DUPLICATE_APPLICATION` |
-| `HideJob` | `{ jobId, reason }` | `void` | job exists | `JOB_NOT_FOUND` |
-| `CreateApplication` | `{ jobId, resumeVersionId? }` | `{ application }` | stage transitions | `DUPLICATE_APPLICATION` |
-| `UpdateApplicationStage` | `{ applicationId, to, at }` | `{ application, analyticsInvalidated }` | transition table | `INVALID_TRANSITION`, `WRITE_FAILED` |
-| `CreateResume` | `{ title, targetJobId? }` | `{ resume, version }` | title length | `VALIDATION` |
-| `OptimizeResume` | `{ resumeVersionId, jobId }` | `{ score, present[], missing[], recommendations[] }` | both records exist | `NOT_FOUND` |
-| `StartAssessment` | `{ assessmentId }` | `{ attempt, deadlineAt }` | cooldown | `RETAKE_COOLDOWN` |
-| `SubmitAssessment` | `{ attemptId, source, testLog }` | `{ attempt, verifiedSkill? }` | runner result schema | `ATTEMPT_EXPIRED`, `RUN_FAILED` |
-| `CalculateAnalytics` | `{ range }` | `AnalyticsSnapshot` | range schema | — (empty snapshot) |
-| `CreateAlertRule` | `{ rule }` | `{ alert }` | alert schema | `VALIDATION` |
-| `ExportUserData` | `{ includeLogs }` | `{ filename, json }` | — | `EXPORT_FAILED` |
-| `ImportUserData` | `{ json, strategy }` | `{ report }` | full backup schema | `INVALID_BACKUP`, `UNSUPPORTED_VERSION`, `RESTORE_FAILED` |
-
-### 3.3 Domain
-
-Pure entities, invariants, transitions and the matching engine. No browser globals. See
-`DOMAIN_MODEL.md` and `MATCHING_ENGINE.md`.
-
-### 3.4 Persistence
-
-`core/database`: one Dexie instance, versioned schema, repositories per aggregate, transaction
-helpers, quota manager, backup serializer. See `DATABASE_SCHEMA.md`.
-
-### 3.5 Integration
-
-`integrations/jobs`: registry + adapters (`remotive`, `arbeitnow`) implementing one interface.
-`integrations/http`: a single `requestJson` helper (timeout, abort, capped body size, URL allowlist,
-retry with jittered backoff, error classification). Nothing else in the app calls `fetch`.
-
-### 3.6 Processing (workers)
-
-| Worker | Job | Input | Output | Fallback |
-| --- | --- | --- | --- | --- |
-| `matching.worker` | Score a job batch | profile snapshot, jobs, config version | `JobMatch[]` | main-thread call with chunking |
-| `normalize.worker` | Skill/description extraction + fingerprint | raw jobs | `Job[]` | main-thread call |
-| `analytics.worker` | Aggregate when > 500 applications | applications, resumes, range | snapshot | main-thread reduce |
-| assessment runner (sandboxed iframe, not a worker) | Transpile + run candidate tests in an opaque origin | source, tests source, timeout | `TestRunResult[]` | none — assessment is blocked when iframes are unavailable |
-
-Workers are stateless. They receive plain JSON (structured clone), never Dexie handles, and they
-never persist. Results are validated with Zod before use, because a worker is a separate execution
-context. The assessment runner is the one exception to "workers only": it is a sandboxed iframe,
-because only a separate document can carry the relaxed execution policy that untrusted code needs.
-
-### 3.7 Offline
-
-Workbox precaches the app shell, the bundled font subset, icons and the assessment runtime on first
-successful load. Navigation requests use a network-first strategy with a precached fallback; static
-assets are cache-first with content hashes. Job data is *never* served by the service worker; it
-comes from Dexie. The UI reads `navigator.onLine` plus a real request outcome to decide state, and
-shows a stale badge with `fetchedAt` when showing cached data.
-
-## 4. Data flow: discovering and scoring a job
-
-1. User opens `/jobs`. `SearchJobs` reads Dexie `jobs` (cached matches), returns immediately.
-2. If the profile changed or `scoringVersion` changed, cached `matchScore` fields are stale; the
-   page sends the job batch to `matching.worker` and updates the rows in one transaction.
-3. If the last fetch is older than the provider's freshness window and the network is available,
-   `FetchLiveListings` requests each enabled provider through its adapter.
-4. Adapter validates the raw payload with Zod, maps to `RawJob`, returns `ProviderPage`.
-5. `NormalizeJobs` (worker) extracts skills, maps work mode/employment type, builds the fingerprint.
-6. `FetchLiveListings` upserts by `id` / `fingerprint`: new → insert, seen → update `lastSeenAt` and
-   changed fields, duplicates → merge source references.
-7. Matching produces `matchScore`, breakdown, matched/missing skills.
-8. TanStack Query invalidates feed keys; the UI re-renders from Dexie. A stale/offline badge appears
-   when step 3 was skipped or failed.
-
-## 5. Folder ownership
-
-Aligned with the supplied `Product Architecture.md`, with names fixed here:
-
-```
-apps/web/src/
-  app/            providers, router, layouts                 (shell)
-  pages/          one folder per screen                     (screen owners)
-  features/       discovery matching applications
-                  resume-builder verification notifications analytics
-  components/     ui layout cards charts forms  (shared, dumb)
-  core/           database matching storage security sync validation logging workers
-  integrations/   jobs/{providers,adapters,normalizers} http notifications
-  workers/        *.worker.ts entry points
-  hooks/ utils/ types/ styles/
-packages/
-  shared-types/       domain types shared by app and workers
-  matching-engine/    pure scoring implementation + fixtures
-  job-normalization/  skill lexicon, aliases, fingerprinting, sanitizers
-  validation/         Zod schemas for every persisted and imported shape
-services/job-proxy/   optional Vercel function, rate-limited, allowlisted upstreams
-```
-
-Each feature has `api/` (use-case calls), `hooks/`, `components/`, `model/` (selectors),
-`__tests__/`. A feature never imports another feature's internals; cross-feature needs go to
-`core/` or `components/`.
-
-## 6. Architecture decisions
-
-| ID | Decision | Alternatives | Reason |
-| --- | --- | --- | --- |
-| ADR-01 | pnpm workspace with `apps/web` + pure packages | single Vite app | matching and normalization must be testable without a DOM and reusable by workers |
-| ADR-02 | Dexie over raw IndexedDB | idb, localForage | versioned schema, migrations, index queries, transactions with less code |
-| ADR-03 | Deterministic weighted scoring, no embeddings | cosine similarity over vectors | offline, explainable, reproducible, no model download; see `SPEC_CONFLICTS.md#c3` |
-| ADR-04 | Match snapshot denormalized onto the job row | separate `matches` table | one index query sorts 5 000 jobs by score; invalidated by `profileHash` + `scoringVersion` |
-| ADR-05 | One signing key for local verification receipts, non-extractable | exportable key, no key | detects tampering on this device; export would let anyone forge badges |
-| ADR-06 | Monogram company avatars by default, remote logos opt-in | load provider logo URLs | stops third-party image beacons on every list render |
-| ADR-07 | Self-hosted Inter subset | Google Fonts CDN | offline + no third-party request |
-| ADR-08 | Store sanitized description text, not raw payloads | store raw JSON | storage size, and raw HTML is an XSS surface kept at the boundary |
-| ADR-09 | No account in v1; sync buttons gated by build config | fake auth UI | honest product; see `SPEC_CONFLICTS.md#c5` |
-| ADR-10 | Analytics computed on read, cached in query | materialized counters | avoids drift; expensive path moves to a worker above 500 records |
-| ADR-11 | PDF via `window.print()` with a print stylesheet | pdf-lib, jsPDF | print-accurate, selectable text, zero extra 300 kB dependency |
-| ADR-12 | Assessment code runs in a sandboxed iframe with an opaque origin and its own CSP; results are labelled self-attested | stripped Web Worker, server sandbox | a worker inherits the document CSP, which forbids `unsafe-eval`; the frame gets its own policy and no storage access. Limits are documented, not hidden: `SECURITY.md#5` |
-
-## 7. Error and logging model
-
-- One `AppError` type: `{ code, message, causeKind, retryable, context }`. Codes are a closed union.
-- Use cases return `Result<T, AppError>`; they do not throw for expected failures.
-- React error boundaries per route; a global boundary shows recovery actions (reload, export data).
-- `core/logging` writes ring-buffered structured events to memory and (optionally) `activityLogs`.
-  Fields allowlisted; resume text, notes, contact details and URLs with query strings are redacted.
-  Nothing is transmitted.
-
-## 8. Risks
-
-| Risk | Impact | Mitigation |
+| Module | Responsibility | Key routes (under `/api/v1`) |
 | --- | --- | --- |
-| Provider ToS change or endpoint removal | No fresh jobs | Registry allows disabling a provider; cached jobs remain; UI says so |
-| Remotive limits (≤2 req/min, ~4/day, 24 h delay) | Thin feed | Daily fetch budget, 24 h cache, Arbeitnow as second source, clear freshness labels |
-| IndexedDB eviction by browser | Data loss | Request persistent storage, encourage backup, warn in privacy screen |
-| Storage quota exhaustion | Failed writes | Quota manager: LRU only over unsaved job cache, never user records |
-| Monaco + TypeScript bundle size | Slow first assessment | Lazy import, precache only after first use, size budget check in CI |
-| Worker isolation over-claimed | Security misstatement | Explicit limits in UI and `SECURITY.md`; no trust claims |
-| Print differences across browsers | PDF layout drift | Print stylesheet with mm units, tested in Chromium and Firefox |
+| `auth` | Registration, login, logout, sessions, demo login (env-gated) | `POST /auth/register|login|logout|demo`, `GET /auth/me` |
+| `users` | Account view, settings, password change, deletion, export | `/users/me`, `/settings` (legacy), `/export` (legacy) |
+| `candidates` | Candidate profile, dashboard, analytics, candidate reads with isolation checks | `/candidates/me`, `/candidates/:userId`, `/dashboard`, `/analytics`, `/profile` (legacy) |
+| `skills` | Canonical skill taxonomy + candidate skills | `/skills`, `/candidates/me/skills` |
+| `companies` | Companies + memberships (owner/recruiter authorization) | `/companies`, `/companies/:id/members` |
+| `recruiters` | Recruiter profile, company application inbox, applicant view | `/recruiters/me`, `/recruiters/applications`, `/recruiters/candidates/:userId` |
+| `jobs` | Ingestion providers, employer-posted jobs, feed with server-side scoring, saved jobs | `/jobs`, `/jobs/:id`, `/jobs/:id/save`, `/saved`, `POST /jobs/refresh` (admin) |
+| `applications` | Candidate pipeline with snapshot + ownership/recruiter authorization, notifications | `/applications`, `/applications/:id` |
+| `resumes` | Text resume (legacy) + file upload via storage abstraction, background processing | `/resume`, `/resumes`, `/resumes/:id/file` |
+| `notifications` | In-app notifications (create is internal/service-driven) | `/notifications`, `/notifications/:id/read`, `/notifications/read-all` |
+| `admin` | Platform administration: user list, role/status management, stats | `/admin/users`, `/admin/stats` |
+| `health` | Liveness + readiness | `/health`, `/health/ready` |
 
-## 9. M0 exit criteria
+Shared layers: `infra/` (db client/schema/migrator, queue, cache, storage,
+logger, worker handlers), `middleware/` (authn/authz, security headers/CORS/
+origin guard, rate limiting, request context), `shared/` (error envelope,
+HTTP/pagination helpers), `config/env.ts` (env-based configuration).
 
-- This document set reviewed and approved.
-- Domain model, store schema, scoring spec, provider contracts and threat model accepted.
-- `SPEC_CONFLICTS.md` resolutions accepted, in particular: no accounts, no encryption claims,
-  no AI/percentile claims, worker isolation limits, provider ToS compliance.
+Matching (`src/matching.ts`) is a pure, database-free scorer used by the jobs
+service; `packages/matching-engine` holds the richer explainable engine for
+the assessment/verification roadmap. No duplicated scoring logic is
+introduced in P1 beyond reusing the existing deterministic scorer.
+
+## 3. Authentication & authorization
+
+- **Session-cookie authentication**: opaque random token, SHA-256 hash stored
+  in `sessions`, `HttpOnly; SameSite=Lax` cookie (`Secure` in production),
+  30-day lifetime, server-side revocation (logout, password change, account
+  deletion).
+- Passwords: scrypt (`salt:hash`, Node stdlib) — identical format to the P0
+  SQLite store so migrated hashes verify without reset. Constant-time compare.
+- **Roles**: `candidate`, `recruiter`, `admin`. Admin is never
+  self-registrable — granted via `ADMIN_EMAILS` at registration or by an
+  existing admin. Every handler re-checks authorization server-side;
+  frontend role checks (route guards, nav) are UX only.
+- **Data isolation**: candidates only access their own profile/skills/
+  applications/resumes; recruiters only access applicants who applied to
+  their member companies; company management requires owner/admin membership.
+  Verified by `tests/rbac-isolation.test.ts`.
+
+## 4. API conventions
+
+- Base paths: `/api/v1/...` (current) with `/api/...` kept as a deprecated
+  legacy alias for one release (ADR-002).
+- Success lists: `{ <resource>: [...], meta: { page, limit, total, totalPages } }`
+  (resource key preserves legacy field names for existing callers).
+- Errors: `{ error: { code, message, details? }, requestId }` with stable
+  codes (`VALIDATION_FAILED`, `UNAUTHORIZED`, `FORBIDDEN`, `NOT_FOUND`,
+  `CONFLICT`, `RATE_LIMITED`, `INTERNAL`, `UPSTREAM`). See `API_CONTRACTS.md`.
+- Zod validation on every route; pagination/filtering/sorting allowlisted;
+  rate limiting on auth + API; centralized error handling.
+
+## 5. Background processing
+
+PostgreSQL-backed queue (`background_jobs`, `FOR UPDATE SKIP LOCKED` claim)
+with idempotency keys, attempts, exponential backoff, and dead-lettering.
+`src/worker.ts` runs the handlers: `jobs.ingest`, `resume.process`,
+`application.notification`, `email.send` (fails loudly until an email
+provider is configured — never faked). The API also refreshes inline when
+the job cache is stale so single-process development keeps working.
+
+## 6. Caching & offline behavior
+
+- Server: cache abstraction (`infra/cache.ts`, in-memory now, Redis-ready
+  via `REDIS_URL`, ADR-002).
+- Client: TanStack Query for server state; Dexie read-through cache for the
+  job feed only (see §1). Offline = degraded read experience; writes require
+  the server and the UI surfaces errors.
+
+## 7. Failure & recovery
+
+- Migrations are transactional and forward-only (expand/contract); rollback
+  is restore-from-backup (see `MIGRATION_PLAN.md`).
+- Readiness endpoint reports DB health (`503` when down); liveness never
+  depends on the DB.
+- Sessions expire/revoke server-side; expired-session 401s clear client auth
+  state and cache automatically.
+
+## 8. Frontend integration
+
+React/Vite preserved. Centralized API client (`lib/api.ts`) targets
+`/api/v1`, parses the standardized error envelope, loads the session-expiry
+handler, and exposes role-aware typing (`User.role`). Role-aware navigation:
+Company tab (recruiter/admin) and Admin tab (admin) with `RequireRole` route
+guards. Existing candidate pages unchanged in behavior.
+
+## 9. Related documents
+
+`DATABASE_SCHEMA.md` · `API_CONTRACTS.md` · `SECURITY.md` · `DOMAIN_MODEL.md`
+(P1 reconciliation) · `MIGRATION_PLAN.md` · `architecture/ADR-001…002`
+
+---
+
+## P2 addendum (2026-12-11)
+
+Marketplace domains completed on the P1 foundation: candidate records
+(education/experience/certifications, photo, privacy), company verification
++ invitations, job lifecycle + PostgreSQL full-text search (trigger-maintained
+tsvector), application lifecycle with append-only history and idempotent
+submission, signed resume downloads, admin moderation + audit log.
+Details: `P2_IMPLEMENTATION_REPORT.md`, `P2_DATABASE_CHANGES.md`,
+`P2_API_CONTRACTS.md`, `P2_SECURITY_REPORT.md`. Migration `0002_marketplace.sql`.
+
+---
+
+## P4 addendum (2026-12-11)
+
+Production integrations on the unchanged modular monolith: Resend email adapter (mock/unconfigured honest modes) with delivery ledger, email verification + password-reset token lifecycle, hardened PG queue (stale reclaim, correlation IDs, dead-letter ops), S3-compatible object storage (presigned downloads), admin observability (integrations health, deliveries, failed jobs). Live Resend/AWS remain unverified without credentials. See `P4_IMPLEMENTATION_REPORT.md`.
+
+---
+
+## P5 addendum (2026-12-11)
+
+Production-readiness pass on the unchanged architecture: dependency vulnerabilities eliminated (zod v4, react-router v7), password policy strengthened, measured indexes (0004/0005), route-level code splitting, CI gains PostgreSQL-backed tests + docker build job, manual environment-gated deploy workflow with rollback, reverse-proxy samples. Verdict: READY WITH LIMITATIONS (live Resend/AWS unverified, jsdom suite still blocked). See `P5_FINAL_PRODUCTION_READINESS.md`.
+
+---
+
+## P6.1 addendum (2026-12-11)
+
+Infrastructure readiness: staging is a first-class production-like environment (fail-fast env validation, no dev-secret fallbacks); staging compose adds MinIO S3 storage + Caddy HTTPS proxying, verified live (private bucket, presigned URLs, storage-down honesty, DB-down 503/recovery, backup→isolated restore). `ObjectStorage.ping()` feeds admin integrations health (`storage.reachable`). Live Resend/AWS remain unverified without credentials. See `P6_1_INFRASTRUCTURE_REPORT.md`.
+
+---
+
+## P6.5 addendum (2026-12-11)
+
+Launch-engineering pass: bounded in-process metrics registry + admin endpoint (latency/error/pool, no PII labels), documented alert thresholds from staging baselines, failure-mode drills (DB/storage/email/worker outages all honest), full marketplace lifecycle re-validated live to HIRED, and a PASS/BLOCKED production-readiness assessment. Verdict remains READY WITH LIMITATIONS — Resend/AWS/GitHub execution blocked on credentials/push authorization; jsdom suite still blocked (duplicate-React evidence in P5 audit). See `P6_5_PRODUCTION_READINESS_REPORT.md`.
+
+---
+
+## P7 addendum (2026-12-11)
+
+Search/matching excellence on the unchanged architecture: explainable multi-component scorer in the existing pure matching module (legacy scores preserved without context), employer-declared required/preferred skills in `job_skills`, ingestion fingerprints with feed dedupe, title-boosted FTS relevance, platform-data suggestions, and per-user saved searches (migration 0006). No new services or dependencies. See `P7_FINAL_REPORT.md`.
+
+---
+
+## P8 addendum (2026-12-11)
+
+Matching is consolidated: the single authoritative scorer lives in `packages/matching-engine` (`scoreJob` v2 + fingerprint + salary parsing); `apps/api/src/matching.ts` is a re-export shim and the unused CONFIG_V1 engine was deleted. Search scalability: relevance feed uses a SQL-ordered bounded candidate window (tag-overlap proxy) instead of recency-only fetch; all SQL sorts dedupe in SQL (`DISTINCT ON` + expression indexes 0008/0009) with accurate totals. Application transitions use row-lock optimistic concurrency (409 for losers) with monotonic history sequencing (0007). See `P8_FINAL_REPORT.md`.
+
+---
+
+## P9 addendum (2026-12-11)
+
+Complete marketplace acceptance executed: candidate/recruiter/admin journeys,
+full application lifecycle to HIRED on staging, security regression, and
+integrity probe all pass (125 API tests, smoke 19/19, E2E 25/25). No code
+defects found; no architecture change. Production remains gated on external
+items (Resend, AWS, GitHub push authorization, jsdom) — see P9_PRODUCTION_READINESS_REPORT.md.
+
+---
+
+## P10 addendum (2026-12-11)
+
+Browser acceptance (Playwright, desktop+mobile) exposed and fixed a serving
+defect: the API process serves the web shell, but the API-wide helmet CSP
+(`default-src 'none'`) was sent on HTML responses, blocking all browser API
+fetches. Non-API responses now carry `WEB_SHELL_CSP` (connect-src 'self');
+/api keeps the strict JSON policy. Production activation remains blocked on
+external credentials/authorization (Resend, AWS, host/domain, push auth) —
+see P10_FINAL_RELEASE_REPORT.md. Verdict: READY WITH LIMITATIONS.
+
+---
+
+## P11 addendum (2026-12-11)
+
+Production activation audit: all external prerequisites (Resend key/domain,
+AWS account/bucket/IAM, GitHub push authorization, prod host/domain/secrets)
+re-verified **absent** — presence-only checks, no values read. Baseline
+re-verified green (126 API tests, Playwright 12/12, smoke 19/19, fresh
+backup catalog-verified, staging auto-recovery after daemon restart).
+Verdict: BLOCKED on owner-supplied prerequisites; exact provisioning
+runbook in P11_EXTERNAL_DEPENDENCY_CLOSURE.md. No source changes.
+
+---
+
+## P12 addendum (2026-12-11)
+
+Final release attempt: all five activation prerequisites (Resend, AWS,
+GitHub authorization, prod host/domain/secrets, deploy authorization)
+re-verified absent by presence-only checks; no retries made. Baseline
+re-verified green (126 API tests, Playwright 12/12, smoke 19/19, fresh
+backup→isolated-restore drill ~1s). Verdict: BLOCKED — see
+P12_FINAL_RELEASE_REPORT.md. No source changes.
+
+---
+
+## P13 addendum (2026-12-11)
+
+External-dependency inventory re-run (presence-only): still no Resend/AWS
+credentials, no production env/host, no push/deploy authorization — nothing
+newly provisioned since P12. Exact provisioning runbook (DNS SPF/DKIM/DMARC,
+least-privilege IAM, host/TLS/secrets, verification probes) in
+P13_PROVISIONING_RUNBOOK.md. Verdict: BLOCKED. No code changes; P12-green
+baseline carried without repetition per phase instructions.

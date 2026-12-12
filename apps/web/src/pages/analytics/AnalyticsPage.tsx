@@ -77,7 +77,7 @@ export function AnalyticsPage() {
                   );
                 })}
                 <p className="border-t border-line pt-2 text-2xs text-body">
-                  {data.counts.interviewing + data.counts.offer} reached interview or offer · {data.counts.rejected} closed
+                  {data.counts.interview + data.counts.offered} reached interview or offer · {data.counts.rejected} rejected · {data.counts.withdrawn} withdrawn
                 </p>
               </CardContent>
             </Card>

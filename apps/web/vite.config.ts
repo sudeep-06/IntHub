@@ -9,7 +9,7 @@ const DEV_CSP = [
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob:",
   "font-src 'self' data:",
-  "connect-src 'self' ws: http://localhost:* https://remotive.com https://www.arbeitnow.com",
+  "connect-src 'self' ws: http://localhost:*",
   "worker-src 'self' blob:",
   "frame-src 'self'",
   "object-src 'none'",
@@ -24,7 +24,8 @@ const PROD_CSP = [
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob:",
   "font-src 'self'",
-  "connect-src 'self' https://remotive.com https://www.arbeitnow.com",
+  // Job providers are fetched server-side (P1 ingestion); the browser only talks to our API.
+  "connect-src 'self'",
   "worker-src 'self' blob:",
   "frame-src 'self'",
   "child-src 'none'",
@@ -37,7 +38,7 @@ const PROD_CSP = [
   "upgrade-insecure-requests",
 ].join('; ');
 
-function securityHeaders(): Plugin {
+function securityHeaders() {
   const set = (res: { setHeader: (k: string, v: string) => void }, csp: string) => {
     res.setHeader('Content-Security-Policy', csp);
     res.setHeader('Referrer-Policy', 'no-referrer');
@@ -50,23 +51,27 @@ function securityHeaders(): Plugin {
   };
   return {
     name: 'inthub-security-headers',
-    configureServer(server) {
-      server.middlewares.use((_req, res, next) => {
-        set(res, DEV_CSP);
+    configureServer(server: { middlewares: { use: (fn: (req: unknown, res: unknown, next: () => void) => void) => void } }) {
+      server.middlewares.use((_req: unknown, res: unknown, next: () => void) => {
+        const response = res as { setHeader: (k: string, v: string) => void };
+        set(response, DEV_CSP);
         next();
       });
     },
-    configurePreviewServer(server) {
-      server.middlewares.use((_req, res, next) => {
-        set(res, PROD_CSP);
+    configurePreviewServer(server: { middlewares: { use: (fn: (req: unknown, res: unknown, next: () => void) => void) => void } }) {
+      server.middlewares.use((_req: unknown, res: unknown, next: () => void) => {
+        const response = res as { setHeader: (k: string, v: string) => void };
+        set(response, PROD_CSP);
         next();
       });
     },
-  };
+    apply: 'serve',
+    enforce: 'pre',
+  } as Plugin;
 }
 
 export default defineConfig({
-  plugins: [react(), securityHeaders()],
+  plugins: [react(), securityHeaders()] as never[],
   resolve: {
     alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) },
   },

@@ -1,0 +1,96 @@
+name: Deploy (manual)
+
+# Production/staging deployment is intentionally MANUAL (workflow_dispatch):
+# a human selects the environment, GitHub Environment protection rules can
+# require approval, and this workflow never runs on push.
+#
+# Required repository/environment configuration (Settings → Secrets):
+#   SSH_HOST, SSH_USER, SSH_PRIVATE_KEY   (target VM with Docker Compose v2)
+# Optional per-environment variables (Settings → Environments → variables):
+#   DEPLOY_DIR       (default /opt/inthub)
+#   API_PORT         (host port the api publishes on the VM)
+# The VM must contain: docker-compose.yml, docker-compose.prod.yml, .env
+# (real secrets, never committed), scripts/rollback.sh.
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Target environment
+        type: choice
+        options: [staging, production]
+        default: staging
+      image_tag:
+        description: Image tag (default = git SHA)
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: deploy-${{ inputs.environment }}
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # actions/checkout@v4
+
+      - name: Resolve image tag
+        id: tag
+        run: |
+          TAG="${{ inputs.image_tag }}"
+          [ -n "$TAG" ] || TAG="${{ github.sha }}"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+      - name: Log in to GHCR
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push image
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: ghcr.io/sudeep-06/inthub-api:${{ steps.tag.outputs.tag }}
+
+      - name: Deploy over SSH (pull, up, health-gated)
+        uses: appleboy/ssh-action@0ff4204d59e8e51228ff73bce53f80d53301dee2 # appleboy/ssh-action@v1
+        env:
+          IMAGE_TAG: ${{ steps.tag.outputs.tag }}
+          DEPLOY_DIR: ${{ vars.DEPLOY_DIR || '/opt/inthub' }}
+          API_PORT: ${{ vars.API_PORT || '4000' }}
+        with:
+          host: ${{ secrets.SSH_HOST }}
+          username: ${{ secrets.SSH_USER }}
+          key: ${{ secrets.SSH_PRIVATE_KEY }}
+          envs: IMAGE_TAG,DEPLOY_DIR,API_PORT
+          script: |
+            set -eu
+            cd "$DEPLOY_DIR"
+            export IMAGE_TAG API_PORT
+            PREVIOUS_TAG_FILE=.previous-image-tag
+            PREVIOUS_TAG=$(cat "$PREVIOUS_TAG_FILE" 2>/dev/null || true)
+            docker compose -f docker-compose.yml -f docker-compose.prod.yml pull api worker
+            docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d api worker
+            attempt=0
+            until curl -fsS "http://127.0.0.1:${API_PORT}/api/v1/health/ready" >/dev/null; do
+              attempt=$((attempt + 1))
+              if [ "$attempt" -ge 24 ]; then
+                echo "health check failed; rolling back to ${PREVIOUS_TAG:-none}"
+                if [ -n "$PREVIOUS_TAG" ]; then
+                  IMAGE_TAG="$PREVIOUS_TAG" sh scripts/rollback.sh
+                fi
+                exit 1
+              fi
+              sleep 5
+            done
+            echo "$IMAGE_TAG" > "$PREVIOUS_TAG_FILE"
+            echo "deployed $IMAGE_TAG to ${{ inputs.environment }}"
