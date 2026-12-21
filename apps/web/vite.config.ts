@@ -9,7 +9,7 @@ const DEV_CSP = [
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob:",
   "font-src 'self' data:",
-  "connect-src 'self' ws: http://localhost:*",
+  "connect-src 'self' ws: http://localhost:* https://qmxtumfkhlovhrsajjqy.supabase.co",
   "worker-src 'self' blob:",
   "frame-src 'self'",
   "object-src 'none'",
@@ -25,7 +25,7 @@ const PROD_CSP = [
   "img-src 'self' data: blob:",
   "font-src 'self'",
   // Job providers are fetched server-side (P1 ingestion); the browser only talks to our API.
-  "connect-src 'self'",
+  "connect-src 'self' https://qmxtumfkhlovhrsajjqy.supabase.co",
   "worker-src 'self' blob:",
   "frame-src 'self'",
   "child-src 'none'",
