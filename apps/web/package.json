@@ -33,8 +33,7 @@
     "react-router-dom": "^7.18.7",
     "tailwind-merge": "^2.5.5",
     "zod": "^4.6.7",
-    "zustand": "^5.0.2",
-    "@supabase/supabase-js": "^2.120.0"
+    "zustand": "^5.0.2"
   },
   "devDependencies": {
     "@playwright/test": "^1.65.2",
