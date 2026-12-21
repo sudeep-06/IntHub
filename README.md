@@ -1,66 +1,144 @@
+<div align="center">
+
 # IntHub
 
-**A server-first job marketplace**: live listings ingested server-side from
-Remotive and Arbeitnow, server-side skill matching, saved jobs, an
-application tracker, resumes, and recruiter/company tooling — PostgreSQL is
-the authoritative database (ADR-001). The previous single-file/localStorage
-version is preserved in git history.
+### A server-first job marketplace with skill-based matching and application tracking
 
-## Architecture at a glance
+[![TypeScript](https://img.shields.io/badge/TypeScript-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
+[![React](https://img.shields.io/badge/React-20232A?logo=react&logoColor=61DAFB)](https://react.dev/)
+[![Express](https://img.shields.io/badge/API-Express-000000?logo=express&logoColor=white)](https://expressjs.com/)
+[![PostgreSQL](https://img.shields.io/badge/Database-PostgreSQL-4169E1?logo=postgresql&logoColor=white)](https://www.postgresql.org/)
 
+</div>
+
+## Overview
+
+**IntHub** is a job and internship marketplace built around a server-first architecture. It ingests listings from Remotive and Arbeitnow, performs skill matching on the server, and gives candidates tools to save opportunities, track applications and manage resumes. Recruiter and company workflows are also represented in the application.
+
+PostgreSQL is the authoritative data store. The earlier single-file/localStorage implementation is retained in Git history; the current codebase is the server-backed application.
+
+## Product capabilities
+
+- Server-side job ingestion from Remotive and Arbeitnow.
+- Skill-based matching and normalized job data.
+- Candidate accounts, saved jobs and application tracking.
+- Resume workflows.
+- Recruiter and company tooling.
+- Role-aware access for candidates, recruiters and administrators.
+- Background worker for ingestion, resume processing and notifications.
+
+## Architecture
+
+```text
+                 Candidate / Recruiter
+                         │
+                         ▼
+              React + Vite Web Application
+                  TanStack Query
+                         │
+                    /api requests
+                         │
+                         ▼
+              Express + TypeScript API
+                         │
+       ┌─────────────────┼──────────────────┐
+       ▼                 ▼                  ▼
+    Auth & Users      Jobs & Matching   Applications
+       │                 │                  │
+       └─────────────────┼──────────────────┘
+                         ▼
+                 PostgreSQL + Drizzle
+                         ▲
+                         │
+                  Background worker
+           ingestion / resumes / notifications
+                         ▲
+                         │
+                Remotive + Arbeitnow
 ```
-apps/web    React + Vite + TanStack Query (Dexie = optional read cache only)
-apps/api    Express + TypeScript modular monolith (modules: auth, users,
-            candidates, recruiters, companies, jobs, applications, resumes,
-            skills, notifications, admin) + PostgreSQL via Drizzle
-packages/   shared-types, matching-engine, job-normalization, validation
-```
-Docs: `docs/ARCHITECTURE.md`, `docs/DATABASE_SCHEMA.md`, `docs/API_CONTRACTS.md`,
-`docs/SECURITY.md`, `docs/MIGRATION_PLAN.md`, `P1_IMPLEMENTATION_REPORT.md`.
+
+The application is organized as a modular monolith. Shared packages contain types, matching, job normalization and validation logic.
+
+## Technology stack
+
+| Area | Technology |
+|---|---|
+| Web client | React, Vite, TypeScript |
+| Client data | TanStack Query; Dexie as optional read cache |
+| API | Express, TypeScript |
+| Database | PostgreSQL |
+| ORM / migrations | Drizzle |
+| Workspace | pnpm |
+| Background processing | Worker process |
 
 ## Run locally
 
-Prereqs: Node ≥ 20.19, pnpm, PostgreSQL 15+.
+### Prerequisites
+
+- Node.js 20.19 or newer.
+- pnpm.
+- PostgreSQL 15 or newer.
+
+### Install and configure
 
 ```bash
+git clone https://github.com/sudeep-06/IntHub.git
+cd IntHub
 pnpm install
-cp .env.example .env        # set DATABASE_URL (PostgreSQL is required)
-pnpm db:migrate             # create schema (idempotent)
-pnpm dev                    # API :4000 + web :5173 (Vite proxies /api)
+cp .env.example .env
 ```
 
-Migrating existing P0 SQLite data (preserves users/jobs/skills/applications;
-sessions are not migrated; see `docs/MIGRATION_PLAN.md`):
+Set `DATABASE_URL` in `.env` to your PostgreSQL connection string.
+
+### Migrate and start
 
 ```bash
-pnpm db:migrate:sqlite      # SQLITE_DB_PATH overrides the default path
+pnpm db:migrate
+pnpm dev
 ```
 
-Background worker (job ingestion, resume processing, notifications):
+The documented development setup starts the API on port 4000 and the Vite client on port 5173.
+
+### Start the background worker
+
+In a separate terminal:
 
 ```bash
 pnpm worker
 ```
 
-Demo account (opt-in only, password via env — never in source):
+### Optional SQLite migration
+
+For migrating the earlier P0 SQLite data, consult `docs/MIGRATION_PLAN.md`. The documented command is:
 
 ```bash
-# .env: ENABLE_DEMO_ACCOUNT=true, DEMO_PASSWORD=<12+ chars>
-pnpm db:seed-demo
+pnpm db:migrate:sqlite
 ```
 
-## Verify
+Sessions are not migrated by that process; read the migration guide before running it.
+
+## Verification
 
 ```bash
-pnpm typecheck && pnpm lint
-DATABASE_URL=postgres://... pnpm --filter @inthub/api test   # integration suites need PostgreSQL
-pnpm --filter @inthub/web test                               # node-environment suites (see P1_TEST_REPORT.md re: jsdom)
+pnpm typecheck
+pnpm lint
 pnpm build
 ```
 
-## Notes
+The API integration tests require PostgreSQL; the web test command and environment notes are documented in the repository's test reports.
 
-- Auth is server-side sessions (HttpOnly cookie). Roles: candidate,
-  recruiter, admin (admins via `ADMIN_EMAILS` or an existing admin).
-- Job providers are fetched by the server, never from the browser.
-- Production secrets belong in env vars only; see `.env.example`.
+## Further documentation
+
+- [Architecture](docs/ARCHITECTURE.md)
+- [Database schema](docs/DATABASE_SCHEMA.md)
+- [API contracts](docs/API_CONTRACTS.md)
+- [Security](docs/SECURITY.md)
+- [Migration plan](docs/MIGRATION_PLAN.md)
+
+## Security notes
+
+Authentication uses server-side sessions with HttpOnly cookies. Roles include candidate, recruiter and admin. Review the security documentation and configure administrator accounts through the documented environment settings. Never commit secrets or production database credentials.
+
+## Project status
+
+This README describes the current server-first implementation. Consult the linked implementation reports and migration documents for detailed delivery status and known limitations.
